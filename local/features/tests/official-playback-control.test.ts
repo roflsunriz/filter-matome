@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { format } from "prettier";
 import {
   applyPlaybackControlContract,
   readPlaybackControlContract,
@@ -16,7 +17,7 @@ const contract = readPlaybackControlContract(
   ),
 );
 const source = `class Watch {
-constructor(media,video){this.media=media;this.watch={video:{id:'sm9'}};this.disposes=[];this.getVideoElement=()=>video;this.getDuration=()=>video.duration;this.getCurrentTime=(e=!0)=>this.media.getCurrentTime(e)}
+constructor(media,video){this.media=media;this.watch={video:{id:'sm9'}};this.disposes=[];this.getVideoElement=()=>video;this.getDuration=()=>video.duration;this.setCurrentTime=e=>this.media.setCurrentTime(e),this.getCurrentTime=(e=!0)=>this.media.getCurrentTime(e)}
 }`;
 
 test("再生位置の境界がない場合と複数の場合を拒否する", () => {
@@ -26,6 +27,18 @@ test("再生位置の境界がない場合と複数の場合を拒否する", ()
   expect(() => applyPlaybackControlContract(source + source, contract)).toThrow(
     "2",
   );
+});
+
+test("再生位置同期は同一mediaのset/get境界を保ち、セミコロン区切りも扱う", async () => {
+  const semicolonGeneration = source.replace(
+    ",this.getCurrentTime=",
+    ";this.getCurrentTime=",
+  );
+  expect(
+    await format(applyPlaybackControlContract(semicolonGeneration, contract), {
+      parser: "babel",
+    }),
+  ).toContain("FilterMatomePlaybackControlApi");
 });
 
 describe("公式時計と要素時刻の同期", () => {

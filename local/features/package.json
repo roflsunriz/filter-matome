@@ -52,7 +52,7 @@
     "typescript": "6.0.3",
     "typescript-eslint": "8.75.0"
   },
-  "version": "263",
+  "version": "264",
   "description": "Enhancing scripts for Niconico",
   "main": "index.js",
   "directories": {

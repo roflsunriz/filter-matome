@@ -437,6 +437,15 @@ const main = async (): Promise<void> => {
       pageClient.close();
     }
 
+    const transformedAssets = [...captured.values()].filter((response) =>
+      new TextDecoder().decode(response.body).includes("FilterMatome"),
+    );
+    if (transformedAssets.length > 0) {
+      throw new Error(
+        `nlFilter注入済みの公式資産を${String(transformedAssets.length)}件検出しました。--no-proxy-serverの隔離Chromeで原本を再captureしてください。`,
+      );
+    }
+
     const files: CaptureManifestFile[] = [];
     for (const response of [...captured.values()].sort((left, right) =>
       left.url.localeCompare(right.url),

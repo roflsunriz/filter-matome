@@ -6,6 +6,18 @@
 
 ## [Unreleased]
 
+## [#264] - 2026-12-12
+
+### Fixed
+
+- 【nlFilters・mlink-video-controller・comment-filter2】公式`PlayerSeekBar`の再生位置同期、全編先読み、コメント再取得、再生速度同期APIのMatchを、同一media controller／HLS session／コメントstoreの意味上の隣接関係を保ったまま汎化した。カンマ・セミコロンの連結差、宣言種別、同値な文字列引用の差を扱い、0件または複数件のときは従来どおり置換しない。
+- 【sandbox】プロキシー経由で`FilterMatome`注入済みの公式資産をraw captureとして保存しないよう検出して中止し、コメント再取得解析にも原本を取り直すための診断を追加した。
+
+### Changed
+
+- 公式原本の7世代・9資産で再生位置同期と全編先読みが各1回、対象外638資産で0回となること、最新原本でコメント再取得・再生速度同期のAPI注入と構文が成立することを確認した。再発防止fixtureを追加し、カンマ／セミコロン、`var`／`let`／`const`、引用符差を検証する。
+- リリース番号、READMEのlatestバッジ、原宿風Watch stylesheetの版付きURLを264へ同期した。
+
 ## [#263] - 2026-12-11
 
 ### Changed

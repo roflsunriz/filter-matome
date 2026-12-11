@@ -24,15 +24,26 @@ describe("公式再生速度同期nlFilter", () => {
     ]);
     const contract = assertPlaybackRateNlFilterContract(filterSource);
     const fixture =
-      "class C{constructor(){this.media={getPlaybackRate:()=>1,setPlaybackRate:e=>e},this.getPlaybackRate=()=>this.media.getPlaybackRate(),this.ready=!0}}";
+      "class C{constructor(){this.media={getPlaybackRate:()=>1,setPlaybackRate:e=>e},this.getPlaybackRate=()=>this.media.getPlaybackRate(),this.isContinuous=()=>this._isContinuous,this.ready=!0}}";
     const transformed = applyPlaybackRateNlFilter(fixture, contract);
     const deminified = await format(transformed, { parser: "babel" });
+    const semicolonDeminified = await format(
+      applyPlaybackRateNlFilter(
+        fixture.replace(
+          ",this.isContinuous=()=>this._isContinuous",
+          ";this.isContinuous=()=>this._isContinuous",
+        ),
+        contract,
+      ),
+      { parser: "babel" },
+    );
 
     expect(filterSource).not.toMatch(/Match<\r?\nplaybackRate\r?\n>/u);
     expect(filterSource).not.toContain("_x_");
     expect(deminified).toContain("FilterMatomePlaybackRateApi");
     expect(deminified).toContain("filter-matome:api-status-change");
     expect(deminified).toContain("this.media.setPlaybackRate(e)");
+    expect(semicolonDeminified).toContain("FilterMatomePlaybackRateApi");
     expect(investigation).toContain(contract.match);
     expect(investigation).toContain(
       "031e174456308e80863ad1f9fd8dd61d45706c1a2f6aa75562e0185c9651f646",
@@ -48,13 +59,14 @@ describe("公式再生速度同期nlFilter", () => {
   test("対象境界が0件または複数なら置換しない", () => {
     const contract = {
       match:
-        "this\\.getPlaybackRate=\\(\\)=>this\\.media\\.getPlaybackRate\\(\\)",
+        "this\\.getPlaybackRate=\\(\\)=>this\\.media\\.getPlaybackRate\\(\\)(?=[,;]this\\.isContinuous=\\(\\)=>this\\._isContinuous)",
       replace: "bridge",
     };
     expect(() => applyPlaybackRateNlFilter("const value=1", contract)).toThrow(
       "検出: 0回",
     );
-    const anchor = "this.getPlaybackRate=()=>this.media.getPlaybackRate()";
+    const anchor =
+      "this.getPlaybackRate=()=>this.media.getPlaybackRate(),this.isContinuous=()=>this._isContinuous";
     expect(() =>
       applyPlaybackRateNlFilter(`${anchor};${anchor}`, contract),
     ).toThrow("検出: 2回");

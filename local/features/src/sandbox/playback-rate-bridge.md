@@ -29,10 +29,10 @@ API公開直後には`filter-matome:api-status-change`イベントを送出し�
 ## Match
 
 ```text
-this\.getPlaybackRate=\(\)=>this\.media\.getPlaybackRate\(\)
+this\.getPlaybackRate=\(\)=>this\.media\.getPlaybackRate\(\)(?=[,;]this\.isContinuous=\(\)=>this\._isContinuous)
 ```
 
-この境界はminifyされたローカル変数名を含まず、controller自身とmedia controllerの責務を表す公開メソッド名だけで構成される。各captureでは対象の`PlayerSeekBar-*.js`に1回、他のJavaScript資産に0回だけ一致した。
+この境界はminifyされたローカル変数名を含まず、controller自身とmedia controllerの責務を表す公開メソッド名だけで構成される。直後の同一controllerの`isContinuous()`をlookaheadで確認するため、同名getterだけへの誤一致を避ける。カンマ／セミコロンのどちらの連結でも扱う。各captureでは対象の`PlayerSeekBar-*.js`に1回、他のJavaScript資産に0回だけ一致した。
 
 ## 観測履歴
 
@@ -67,6 +67,14 @@ this\.getPlaybackRate=\(\)=>this\.media\.getPlaybackRate\(\)
 - SHA-256: `93922c43a79b90f56f74c7b11cc906503695ba1bc38e839688cf53bc1712e949`
 - 最新のasset名とminify名でも、公開メソッド名だけから成る現行Matchが対象1件・他資産0件だった。
 - nlFilter適用後のmedia controller状態、動画要素補正、公式速度選択、版付きAPIをde-minify・構文検証した。
+
+### 2026-12-11: `PlayerSeekBar-BUwqAkN4.js`
+
+- URL: `https://resource.video.nimg.jp/web/scripts/nvpc_next/assets/PlayerSeekBar-BUwqAkN4.js`
+- 取得日時: `2026-12-11T16:26:45.097Z`（匿名・プロキシー無効のcapture）
+- size: `1,479,061 bytes`
+- SHA-256: `00e260f00dc618cb7ab162e3b982eaa5dfae1e1264d7319727d5438094b58725`
+- `getPlaybackRate()`から`isContinuous()`へ続く同一controller境界に1回だけ一致し、未変更原本に`FilterMatome` markerがないことを確認した。
 
 ## 採用条件と追従
 

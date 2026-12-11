@@ -1,5 +1,14 @@
 # 検証手順
 
+## #264 公開前検証（2026-12-12）
+
+- 公式CDNの未変更原本を、Cookieなし・`--no-proxy-server`の専用headless Chromeからcaptureした。`PlayerSeekBar-BUwqAkN4.js`（2026-12-11T16:26:45.097Z、1,479,061 bytes、SHA-256 `00e260f00dc618cb7ab162e3b982eaa5dfae1e1264d7319727d5438094b58725`）には`FilterMatome` markerがないことを確認した。captureスクリプトにもmarker検出時は保存を中止してraw captureを取り直す保護を追加し、同じ匿名captureで成功した。
+- `bun run sandbox:analyze-full-buffer`は公式7ビルド・9資産で全編先読みMatchが各1回、対象外638資産が0回、置換後構文成功を報告した。`bun run sandbox:analyze-playback-control`も同じ7ビルド・9資産で再生位置同期Matchが各1回、対象外638資産が0回だった。カンマ／セミコロンの連結差を元の構文のまま保持するfixtureも通過した。
+- `bun run sandbox:analyze-comment-reload`は最新原本で`POST /v1/threads` action、同一storeの`fetchAdditionals`再利用、版付きAPI注入を確認した。`bun run sandbox:analyze-playback-rate`は公式media state、動画要素補正、公式速度UI、版付きブリッジ注入を確認した。コメント再取得は`var`／`let`／`const`と引用符差を、再生速度は後続の`isContinuous()`を含む同一controller境界を回帰fixtureで検証した。
+- `local/features`で`bun run verify`がPrettier、ESLint、TypeScript、単体293件、Chromium E2E 94件、全体ビルド39ファイルまで成功した。対象のコメント再取得、全編先読み・再生位置同期、再生速度同期、CommonHeader API状態のChromium回帰37件も成功した。`python scripts/build-docs.py`と`mvn --batch-mode --quiet verify`も成功した。
+- `bun audit`（107 packages）、`pip-audit -r requirements-docs.txt`、`cargo audit`（`comment-filter-engine/rust`・`comment-filter-core/rust`）はいずれも既知脆弱性0件だった。`bun outdated`はTypeScript 7.0.2だけを提示したが、`typescript-eslint` 8.75.0の公式peer dependencyが`>=4.8.4 <6.1.0`であるため、互換範囲の6.0.3を維持した。
+- パッケージ版、READMEのlatestバッジ、原宿風Watch stylesheet URLを264へ同期した。匿名の通常CDP ChromeでNicoCache_nl経由の実API状態を確認しようとしたが、CommonHeaderは表示されても`features.js`／nlFilter APIが一切注入されない経路だったため、同検証は成功扱いにしていない。手動注入、コメント再取得、全編先読み、シークは実行していない。リリース利用後はNicoCache_nlの通常PAC・HTTPS経路で101・102番フィルターと`local/features`を揃え、Watchをハード再読み込みして確認する。
+
 ## #263 公開前検証（2026-12-11）
 
 - Lean 4.36.0（`benchmarks/comment-filter-engine/lean/`）で `comment-filter2` 全 7 サブシステムのコストモデル・下界定理・同値性定理・実行可能監査器（`CostModel.lean`, `LegacyEngine.lean`, `PipelineAndWorkers.lean`, `UtilsAndStorage.lean`, `UIAndIntegrations.lean`, `BottleneckAudit.lean`, `Main.lean`）を構築し、`lake build`（32 jobs）がエラー 0・警告 0・`sorry` 0 で完了、`lake exe bottleneck-audit` が全 12 ボトルネック（`B1`〜`B12`）の検出と予算内改善を報告した。

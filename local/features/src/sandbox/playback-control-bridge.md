@@ -10,10 +10,10 @@
 
 ## 公開契約
 
-101番フィルターで、同一media controllerへ委譲する時刻getter境界に一度だけAPIを接続する。
+101番フィルターで、同一media controllerへ委譲する時刻setterとgetterの連続境界に一度だけAPIを接続する。
 
 ```text
-this\.getCurrentTime=\(([A-Za-z_$][\w$]*)=!0\)=>this\.media\.getCurrentTime\(\1\)
+this\.setCurrentTime=([A-Za-z_$][\w$]*)=>this\.media\.setCurrentTime\(\1\)([,;])this\.getCurrentTime=\(([A-Za-z_$][\w$]*)=!0\)=>this\.media\.getCurrentTime\(\3\)
 ```
 
 - `FilterMatomePlaybackControlApi.version`: `1`
@@ -27,9 +27,9 @@ this\.getCurrentTime=\(([A-Za-z_$][\w$]*)=!0\)=>this\.media\.getCurrentTime\(\1\
 
 ## 世代比較
 
-URL・取得時刻・全体SHA-256・サイズは[全編先読みの世代比較](full-buffer-bridge.md#世代比較)の6ビルド・8資産を共用する。同じURLの無改変版とnlFilter適用済み版は別世代に数えない。
+URL・取得時刻・全体SHA-256・サイズは[全編先読みの世代比較](full-buffer-bridge.md#世代比較)の7ビルド・9資産を共用する。同じURLの無改変版とnlFilter適用済み版は別世代に数えない。
 
-全6ビルドでこのgetter境界が1回、その他の異なる526 JavaScript資産で0回だった。周辺のclass名・内部ヘルパー名が変化したビルドでも、同じmediaへの参照、`_setCurrentTime`、`getCurrentTimeRaw`、`smoothTime`、シーク開始/確定、再生/停止の関係が維持されていた。全体の置換後ES Moduleの構文も合格した。getter引数自体はこれらの資産では`e`であり、汎化は単なる引数名の変更例に依存していない。
+7ビルド・9資産で、同じmediaへ委譲するsetter／getter連続境界が各1回、その他の異なる638 JavaScript資産で0回だった。区切り記号はカンマとセミコロンのどちらでも元の構文を保持する。周辺のclass名・内部ヘルパー名が変化したビルドでも、同じmediaへの参照、`_setCurrentTime`、`getCurrentTimeRaw`、`smoothTime`、シーク開始/確定、再生/停止の関係が維持されていた。全体の置換後ES Moduleの構文も合格した。getter引数自体はこれらの資産では`e`であり、汎化は単なる引数名の変更例に依存していない。
 
 ```powershell
 cd local/features

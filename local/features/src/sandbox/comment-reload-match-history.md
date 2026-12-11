@@ -15,10 +15,10 @@
 
 ## 現行Match
 
-2026-08-26現在の実装は次の正規表現です。
+2026-12-12（JST）現在の実装は次の正規表現です。
 
 ```regex
-(var ([A-Za-z_$][\w$]*)=function\(\)\{var [A-Za-z_$][\w$]*=[A-Za-z_$][\w$]*\(function\*\(([A-Za-z_$][\w$]*),([A-Za-z_$][\w$]*)=\{\}\)\{[A-Za-z_$][\w$]*\(\3,\[`initialized`,`fetched`\]\);)(?=let ([A-Za-z_$][\w$]*)=\3\.current\(\),[A-Za-z_$][\w$]*=yield [A-Za-z_$][\w$]*\(\5\.watch\.comment\.nvComment\.server,\5\.watch\.video\.id,\5\.watch\.comment\.nvComment\.params,\4\))
+((?:var|let|const) ([A-Za-z_$][\w$]*)=function\(\)\{(?:var|let|const) [A-Za-z_$][\w$]*=[A-Za-z_$][\w$]*\(function\*\(([A-Za-z_$][\w$]*),([A-Za-z_$][\w$]*)=\{\}\)\{[A-Za-z_$][\w$]*\(\3,\[(?:`initialized`|\x22initialized\x22|'initialized'),(?:`fetched`|\x22fetched\x22|'fetched')\]\);)(?=(?:var|let|const) ([A-Za-z_$][\w$]*)=\3\.current\(\),[A-Za-z_$][\w$]*=yield [A-Za-z_$][\w$]*\(\5\.watch\.comment\.nvComment\.server,\5\.watch\.video\.id,\5\.watch\.comment\.nvComment\.params,\4\))
 ```
 
 action、store、additionals、現在状態の識別子をcaptureし、同じstoreと現在状態がコメントAPIの4入力へ使われることをlookaheadで確認します。Replaceはactionとstoreのcaptureを再利用するため、識別子名自体には依存しません。
@@ -34,7 +34,7 @@ var Xi=function(){var e=ci(function*(e,t={}){
   )
 ```
 
-`initialized` / `fetched`だけでは同一bundle内の別actionへ誤一致するため、generator wrapper、同一storeの`current()`、`watch.comment.nvComment.server`、動画ID、params、additionalsの連続関係まで必須にしています。
+`initialized` / `fetched`だけでは同一bundle内の別actionへ誤一致するため、generator wrapper、同一storeの`current()`、`watch.comment.nvComment.server`、動画ID、params、additionalsの連続関係まで必須にしています。minifierが変え得る宣言種別と同値な文字列引用だけを許容し、action・store・additionalsのcapture番号と意味上の連続関係は変えません。
 
 ## 時系列
 
@@ -124,6 +124,21 @@ var Xi=function(){var e=ci(function*(e,t={}){
 | 置換後構文検証 | 成功 |
 
 取得actionは`Xi`、状態guardは`rn`、コメントAPI呼び出しは`ki`へ再度変わりました。保存済み6 captureすべてで対象1件・他資産0件、最新原本への置換、de-minify、`POST /v1/threads`と`fetchAdditionals`の維持を確認したため、capture group版を現行Matchへ採用しました。
+
+### 2026-12-12: 最新原本の再確認と構文差の許容範囲
+
+| 項目 | 観測値 |
+| --- | --- |
+| 取得日時 | `2026-12-11T16:26:45.097Z` |
+| 取得経路 | Cookieなし・プロキシー無効の公式原本capture（Git管理外、コミットなし） |
+| 資産 | `PlayerSeekBar-BUwqAkN4.js` |
+| SHA-256 | `00e260f00dc618cb7ab162e3b982eaa5dfae1e1264d7319727d5438094b58725` |
+| サイズ | `1,479,061` bytes |
+| Match一致数 | 1 |
+| 置換後構文検証 | 成功 |
+| 動的検証 | Match・置換後構文はcaptureで成功。NicoCache_nl経由の実API操作はローカル経路が接続不可のため未実施 |
+
+現行原本でも、同一storeの状態guard、`current()`、コメントserver・動画ID・params・additionalsの関係は維持されていた。保存済み6世代と合わせて7世代で対象1回、保存済みの対象外資産で0回を確認した。`var`／`let`／`const`と引用符の違いはJavaScript生成器が取り得る構文差としてfixtureで追加検証し、関係を弱める単語ワイルドカードは採用していない。
 
 ## 現時点で安定している観測
 

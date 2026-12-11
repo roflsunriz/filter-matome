@@ -95,10 +95,21 @@ function setup(preview = false) {
 }
 
 describe("全編先読みAPI v2", () => {
-  test("世代を跨ぐsession境界へ一度接続し、構文を維持する", async () => {
-    expect(
-      await format(applyBufferContract(fixture, contract), { parser: "babel" }),
-    ).toContain("version: 2");
+  test("世代を跨ぐsession境界へ一度接続し、カンマ・セミコロン両方の構文を維持する", async () => {
+    const generations = [
+      fixture,
+      fixture.replace(
+        "this.hlsjs.attachMedia(this.video),this.hlsjs.on(",
+        "this.hlsjs.attachMedia(this.video);this.hlsjs.on(",
+      ),
+    ];
+    for (const generation of generations) {
+      expect(
+        await format(applyBufferContract(generation, contract), {
+          parser: "babel",
+        }),
+      ).toContain("version: 2");
+    }
     expect(() => applyBufferContract("const unrelated=1", contract)).toThrow(
       "0",
     );

@@ -4,7 +4,7 @@ import { basename, resolve } from "node:path";
 import { format } from "prettier";
 
 export const PLAYBACK_CONTROL_ANCHOR =
-  "this\\.getCurrentTime=\\(([A-Za-z_$][\\w$]*)=!0\\)=>this\\.media\\.getCurrentTime\\(\\1\\)";
+  "this\\.setCurrentTime=([A-Za-z_$][\\w$]*)=>this\\.media\\.setCurrentTime\\(\\1\\)([,;])this\\.getCurrentTime=\\(([A-Za-z_$][\\w$]*)=!0\\)=>this\\.media\\.getCurrentTime\\(\\3\\)";
 
 export function readPlaybackControlContract(source: string): {
   match: string;
@@ -104,7 +104,9 @@ async function main(): Promise<void> {
       sha256,
       bytes: Buffer.byteLength(source),
       matches: 1,
-      identifier: matches[0][1],
+      setterIdentifier: matches[0][1],
+      separator: matches[0][2],
+      identifier: matches[0][3],
       syntax: "passed",
     });
   }

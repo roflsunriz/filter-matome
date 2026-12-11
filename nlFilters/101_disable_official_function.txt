@@ -5,10 +5,10 @@
 Name = 公式プレイヤーの再生位置同期API
 FullURL = https?://resource\.video\.nimg\.jp/web/scripts/nvpc_next/assets/PlayerSeekBar-[^/?]+\.js(?:\?.*)?
 Match<
-this\.getCurrentTime=\(([A-Za-z_$][\w$]*)=!0\)=>this\.media\.getCurrentTime\(\1\)
+this\.setCurrentTime=([A-Za-z_$][\w$]*)=>this\.media\.setCurrentTime\(\1\)([,;])this\.getCurrentTime=\(([A-Za-z_$][\w$]*)=!0\)=>this\.media\.getCurrentTime\(\3\)
 >
 Replace<
-this.getCurrentTime=($1=!0)=>this.media.getCurrentTime($1),(()=>{
+this.setCurrentTime=$1=>this.media.setCurrentTime($1)$2this.getCurrentTime=($3=!0)=>this.media.getCurrentTime($3)$2(()=>{
   if(this.context?.isPreview)return;
   const changed=()=>globalThis.dispatchEvent(new Event("filter-matome:api-status-change"));
   const api={
@@ -40,11 +40,11 @@ this.getCurrentTime=($1=!0)=>this.media.getCurrentTime($1),(()=>{
 Name = 公式プレイヤーの全編先読みAPI
 FullURL = https?://resource\.video\.nimg\.jp/web/scripts/nvpc_next/assets/PlayerSeekBar-[^/?]+\.js(?:\?.*)?
 Match<
-this\.hlsjs\.attachMedia\(this\.video\),this\.hlsjs\.on\(([A-Za-z_$][\w$]*)\.Events\.MANIFEST_PARSED,
+this\.hlsjs\.attachMedia\(this\.video\)([,;])this\.hlsjs\.on\(([A-Za-z_$][\w$]*)\.Events\.MANIFEST_PARSED,
 >
 Replace<
-this.hlsjs.attachMedia(this.video),(()=>{
-  if(this.context.isPreview)return;
+this.hlsjs.attachMedia(this.video)$1(()=>{
+  if(this.context?.isPreview)return;
   const hls=this.hlsjs;
   let disposed=false;
   const changed=()=>globalThis.dispatchEvent(new Event("filter-matome:api-status-change"));
@@ -86,12 +86,12 @@ this.hlsjs.attachMedia(this.video),(()=>{
       return {...state,resources};
     }
   };
-  hls.on($1.Events.DESTROYING,()=>{
+  hls.on($2.Events.DESTROYING,()=>{
     disposed=true;
     if(globalThis.FilterMatomeBufferingApi===api){delete globalThis.FilterMatomeBufferingApi;changed();}
   });
   globalThis.FilterMatomeBufferingApi=api;changed();
-})(),this.hlsjs.on($1.Events.MANIFEST_PARSED,
+})(),this.hlsjs.on($2.Events.MANIFEST_PARSED,
 >
 
 # serverContext書き換え用プレースホルダー。
@@ -196,7 +196,7 @@ $1
 Name = 公式プレイヤーとmlink-video-controllerの再生速度同期（nimg用）
 FullURL = https?:\/\/resource\.video\.nimg\.jp\/web\/scripts\/nvpc_next\/assets\/[^/?#]+\.js(?:\?[^#]*)?(?:#.*)?
 Match<
-this\.getPlaybackRate=\(\)=>this\.media\.getPlaybackRate\(\)
+this\.getPlaybackRate=\(\)=>this\.media\.getPlaybackRate\(\)(?=[,;]this\.isContinuous=\(\)=>this\._isContinuous)
 >
 Replace<
 this.getPlaybackRate=()=>this.media.getPlaybackRate(),globalThis.FilterMatomePlaybackRateApi={version:1,get:()=>this.media?.getPlaybackRate()??null,set:e=>Number.isFinite(e)&&e>=.1&&e<=5&&this.media?(this.media.setPlaybackRate(e),this.media.getPlaybackRate()):null},globalThis.dispatchEvent?.(new Event(`filter-matome:api-status-change`))

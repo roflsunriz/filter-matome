@@ -50,6 +50,7 @@ describe("公式コメント再取得nlFilter", () => {
     const fixtures = [
       "var Ar=function(){var e=Hn(function*(e,t={}){Le(e,[`initialized`,`fetched`]);let n=e.current(),r=yield lr(n.watch.comment.nvComment.server,n.watch.video.id,n.watch.comment.nvComment.params,t).catch(Cr());return r});return function(t){return e.apply(this,arguments)}}()",
       "var Xi=function(){var e=ci(function*(e,t={}){rn(e,[`initialized`,`fetched`]);let n=e.current(),r=yield ki(n.watch.comment.nvComment.server,n.watch.video.id,n.watch.comment.nvComment.params,t).catch(Ui());return r});return function(t){return e.apply(this,arguments)}}()",
+      'const Ri=function(){let e=ci(function*(e,t={}){rn(e,["initialized","fetched"]);let n=e.current(),r=yield ki(n.watch.comment.nvComment.server,n.watch.video.id,n.watch.comment.nvComment.params,t).catch(Ui());return r});return function(t){return e.apply(this,arguments)}}()',
     ];
 
     for (const fixture of fixtures) {

@@ -25,7 +25,7 @@ export interface PlaybackRateNlFilterContract {
 const MINIFIED_PLAYBACK_RATE_ANCHOR =
   "this.getPlaybackRate=()=>this.media.getPlaybackRate()";
 const NLFILTER_PLAYBACK_RATE_PATTERN =
-  "this\\.getPlaybackRate=\\(\\)=>this\\.media\\.getPlaybackRate\\(\\)";
+  "this\\.getPlaybackRate=\\(\\)=>this\\.media\\.getPlaybackRate\\(\\)(?=[,;]this\\.isContinuous=\\(\\)=>this\\._isContinuous)";
 const PLAYBACK_RATE_SECTION_NAME =
   "Name = 公式プレイヤーとmlink-video-controllerの再生速度同期（nimg用）";
 const EXPOSED_API_FRAGMENT =

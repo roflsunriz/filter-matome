@@ -5,7 +5,7 @@ import { format } from "prettier";
 import ts from "typescript";
 
 export const BUFFER_ANCHOR =
-  "this\\.hlsjs\\.attachMedia\\(this\\.video\\),this\\.hlsjs\\.on\\(([A-Za-z_$][\\w$]*)\\.Events\\.MANIFEST_PARSED,";
+  "this\\.hlsjs\\.attachMedia\\(this\\.video\\)([,;])this\\.hlsjs\\.on\\(([A-Za-z_$][\\w$]*)\\.Events\\.MANIFEST_PARSED,";
 
 export function readBufferContract(source: string): {
   match: string;
@@ -143,7 +143,8 @@ async function main(): Promise<void> {
       sha256,
       bytes: Buffer.byteLength(source),
       matches: matches.length,
-      hlsIdentifier: matches[0][1],
+      separator: matches[0][1],
+      hlsIdentifier: matches[0][2],
       modifiedOutsideSession: source.includes("FilterMatome"),
       sessionSha256: createHash("sha256").update(session).digest("hex"),
       limit,

@@ -18,10 +18,10 @@ interface CaptureManifest {
 }
 
 const NLFILTER_RELOAD_PATTERN =
-  "(var ([A-Za-z_$][\\w$]*)=function\\(\\)\\{var [A-Za-z_$][\\w$]*=" +
-  "[A-Za-z_$][\\w$]*\\(function\\*\\(([A-Za-z_$][\\w$]*)," +
+  "((?:var|let|const) ([A-Za-z_$][\\w$]*)=function\\(\\)\\{(?:var|let|const) " +
+  "[A-Za-z_$][\\w$]*=[A-Za-z_$][\\w$]*\\(function\\*\\(([A-Za-z_$][\\w$]*)," +
   "([A-Za-z_$][\\w$]*)=\\{\\}\\)\\{[A-Za-z_$][\\w$]*\\(\\3," +
-  "\\[`initialized`,`fetched`\\]\\);)(?=let ([A-Za-z_$][\\w$]*)=" +
+  "\\[(?:`initialized`|\\x22initialized\\x22|'initialized'),(?:`fetched`|\\x22fetched\\x22|'fetched')\\]\\);)(?=(?:var|let|const) ([A-Za-z_$][\\w$]*)=" +
   "\\3\\.current\\(\\),[A-Za-z_$][\\w$]*=yield [A-Za-z_$][\\w$]*\\(" +
   "\\5\\.watch\\.comment\\.nvComment\\.server,\\5\\.watch\\.video\\.id," +
   "\\5\\.watch\\.comment\\.nvComment\\.params,\\4\\))";
@@ -174,8 +174,15 @@ async function main(): Promise<void> {
     0,
   );
   if (allMatchCount !== 1) {
+    const transformedBundleCount = Array.from(sources.values()).filter(
+      (source) => source.includes("FilterMatomeCommentApi"),
+    ).length;
+    const captureHint =
+      transformedBundleCount > 0
+        ? `（nlFilter注入済み資産${String(transformedBundleCount)}件を含むため、--no-proxy-serverの隔離Chromeで原本を再captureしてください）`
+        : "";
     throw new Error(
-      `nlFilterのMatchは全公式資産で1回だけ必要です（検出: ${String(allMatchCount)}回）`,
+      `nlFilterのMatchは全公式資産で1回だけ必要です（検出: ${String(allMatchCount)}回）${captureHint}`,
     );
   }
   const bundle = findCommentReloadBundle(
