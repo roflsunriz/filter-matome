@@ -6,6 +6,16 @@
 
 ## [Unreleased]
 
+## [#263] - 2026-12-11
+
+### Changed
+
+- 【comment-filter2】`comment-filter2` の全 7 サブシステムを Lean 4（`benchmarks/comment-filter-engine/lean/`：`CostModel.lean`・`LegacyEngine.lean`・`PipelineAndWorkers.lean`・`UtilsAndStorage.lean`・`UIAndIntegrations.lean`・`BottleneckAudit.lean`）で形式化し、コスト下界証明および実行可能監査器 `lake exe bottleneck-audit` により 12 件のパフォーマンスボトルネック（`B1`〜`B12`）を機械的に検出・同値性証明したうえで本番コードへ修正を適用した。
+- 【comment-filter2】レガシーフィルタエンジン（`comment-filter-engine.ts`）へスレッド単位 Nicoru 枝刈り・スパース候補駆動評価・`PreparedRuleCache`・$O(1)$ コマンドカテゴリマップ・1パス `enforceCommandSettings` を導入し、ニコる範囲統計（`thread-nicoru-stats.ts`）へ累積和＋二分探索（$O(\log U)$）と O(1) 境界早抜けを導入した（`B1`〜`B3`）。
+- 【comment-filter2】API インターセプト直後の `DATA_UPDATED` による二重フルフィルタリングを排除し、共有 `FilterStorage` / `JsonCommentFilter` 再利用・Web Worker プール再利用・`PreparedJsonRuleCache` の参照同一性 O(1) ヒット・ログ収集ループ外の動画タイトル 1 回取得を導入した（`B4`〜`B6`）。
+- 【comment-filter2】`FilterLogger.addLogsToBuffer` の永続 `Set` による $O(K^2) \to O(K)$ 化、`escapeHtml` の DOM 生成ゼロ化、`regex-analyzer.ts` のソート後隣接比較による $O(A^2) \to O(A \log A)$ 化、`required-token-extractor.ts` のコードポイント長キャッシュ、IndexedDB `getSettings` の `readonly` 優先化と `optimizeDatabase` の 1 パス保存、`ui-manager.ts` の 1 パス集計＋イベント委譲、`video-player-bridge.ts` の `MutationObserver` 状態依存枝刈り＋早期終了を適用した（`B7`〜`B12`）。
+- リリース番号、README の latest バッジ、原宿風 Watch stylesheet の版付き URL を 263 へ同期した。
+
 ## [#262] - 2026-12-11
 
 ### Changed

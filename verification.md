@@ -1,5 +1,12 @@
 # 検証手順
 
+## #263 公開前検証（2026-12-11）
+
+- Lean 4.36.0（`benchmarks/comment-filter-engine/lean/`）で `comment-filter2` 全 7 サブシステムのコストモデル・下界定理・同値性定理・実行可能監査器（`CostModel.lean`, `LegacyEngine.lean`, `PipelineAndWorkers.lean`, `UtilsAndStorage.lean`, `UIAndIntegrations.lean`, `BottleneckAudit.lean`, `Main.lean`）を構築し、`lake build`（32 jobs）がエラー 0・警告 0・`sorry` 0 で完了、`lake exe bottleneck-audit` が全 12 ボトルネック（`B1`〜`B12`）の検出と予算内改善を報告した。
+- 機械検出した `B1`〜`B12` を本番 TypeScript へ適用し、回帰テスト `local/features/tests/comment-filter2-bottlenecks.test.ts` を追加した。またニコる条件・累積和範囲判定を `thread-nicoru-stats.ts` へ責務分離し、全ソースファイルが 1,000 行以下であることを確認した。
+- `local/features` で `bun run format:check`・`bun run lint`・`bun run type-check`・`bun run test:unit`（54 files / 292 pass / 0 fail）・`bunx playwright test tests/comment-filter2.spec.ts`（14 passed）・`bun run benchmark:comment-filter`（中央値 0.53 ms / 71.7x）・`bun run build`（39 files）・`bun audit`（107 packages / 0 vulnerabilities）がすべて合格した。`bun outdated` は `typescript` 7.0.2 のみで、解析ツール対応範囲の 6.0.3 を維持した。
+- パッケージ版、`README.md` の latest バッジ、原宿風 Watch CSS URL を 263 へ同期した。実利用プロフィール・NicoCache_nl 実経路での目視確認は未実施。
+
 ## #262 公開前検証（2026-12-11）
 
 - Lean 4.36.0 (`benchmarks/comment-filter-engine/lean/`) で参照仕様 (`Spec.lean`)・最適化モデル (`Optimized.lean`)・同値性証明 (`Equivalence.lean`) を作成し、`lake build` が警告 0・エラー 0・`sorry` 0 で完了することを確認した。
