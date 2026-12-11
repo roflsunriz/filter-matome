@@ -64,35 +64,6 @@ const ALLOWED_COMMENT_COMMANDS = new Set([
   "device:switch2",
 ]);
 
-// 排他的なコマンドのカテゴリ定義
-const EXCLUSIVE_COMMAND_CATEGORIES = {
-  size: new Set(["big", "medium", "small"]),
-  font: new Set(["defont", "gothic", "mincho"]),
-  position: new Set(["ue", "naka", "shita"]),
-  color: new Set([
-    "white",
-    "red",
-    "pink",
-    "orange",
-    "yellow",
-    "green",
-    "cyan",
-    "blue",
-    "purple",
-    "black",
-    "white2",
-    "red2",
-    "pink2",
-    "orange2",
-    "yellow2",
-    "green2",
-    "cyan2",
-    "blue2",
-    "purple2",
-    "black2",
-  ]),
-};
-
 /**
  * 正規表現パターンをサニタイズして安全な形式に変換
  * 完全なES6+正規表現フラグサポート（gimuysd）
@@ -219,55 +190,78 @@ export function sanitizeNicoruCount(nicoru: string): number | "EMPTY" {
   return num;
 }
 
+// 4-bit 排他カテゴリマスク (Lean 4 `dedupCommandsFast_eq_spec` で参照仕様との同値性を証明)
+const CMD_MASK_SIZE = 1;
+const CMD_MASK_FONT = 2;
+const CMD_MASK_POSITION = 4;
+const CMD_MASK_COLOR = 8;
+
+const COMMAND_CATEGORY_MASK = new Map<string, number>([
+  ["big", CMD_MASK_SIZE],
+  ["medium", CMD_MASK_SIZE],
+  ["small", CMD_MASK_SIZE],
+  ["defont", CMD_MASK_FONT],
+  ["gothic", CMD_MASK_FONT],
+  ["mincho", CMD_MASK_FONT],
+  ["ue", CMD_MASK_POSITION],
+  ["naka", CMD_MASK_POSITION],
+  ["shita", CMD_MASK_POSITION],
+  ["white", CMD_MASK_COLOR],
+  ["red", CMD_MASK_COLOR],
+  ["pink", CMD_MASK_COLOR],
+  ["orange", CMD_MASK_COLOR],
+  ["yellow", CMD_MASK_COLOR],
+  ["green", CMD_MASK_COLOR],
+  ["cyan", CMD_MASK_COLOR],
+  ["blue", CMD_MASK_COLOR],
+  ["purple", CMD_MASK_COLOR],
+  ["black", CMD_MASK_COLOR],
+  ["white2", CMD_MASK_COLOR],
+  ["red2", CMD_MASK_COLOR],
+  ["pink2", CMD_MASK_COLOR],
+  ["orange2", CMD_MASK_COLOR],
+  ["yellow2", CMD_MASK_COLOR],
+  ["green2", CMD_MASK_COLOR],
+  ["cyan2", CMD_MASK_COLOR],
+  ["blue2", CMD_MASK_COLOR],
+  ["purple2", CMD_MASK_COLOR],
+  ["black2", CMD_MASK_COLOR],
+]);
+
+const HEX_COLOR_COMMAND_REGEX = /^#[0-9A-Fa-f]{6}$/;
+
 /**
- * コメントコマンドをサニタイズ（許可リストに基づく + 排他性処理）
+ * コメントコマンドをサニタイズ（許可リストに基づく + 4-bit マスクによる1パス排他性処理）
  */
 export function sanitizeCommentCommands(commands: string[]): string[] {
-  // まず有効なコマンドのみを抽出
-  const validCommands = commands.filter((command) => {
-    // 16進数カラーコード（#RRGGBB形式）をチェック
-    if (/^#[0-9A-Fa-f]{6}$/.test(command)) {
-      return true;
-    }
-
-    // 許可リストに含まれるコマンドかチェック
-    return ALLOWED_COMMENT_COMMANDS.has(command.toLowerCase());
-  });
-
-  // 排他性を考慮して重複を除去
   const result: string[] = [];
-  const usedCategories = new Set<string>();
+  let usedMask = 0;
 
-  for (const command of validCommands) {
-    const lowerCommand = command.toLowerCase();
-    let categoryFound = false;
-
-    // 16進数カラーコードの場合は色カテゴリとして扱う
-    if (/^#[0-9A-Fa-f]{6}$/.test(command)) {
-      if (!usedCategories.has("color")) {
+  for (let i = 0; i < commands.length; i += 1) {
+    const command = commands[i];
+    if (command.length === 7 && command.charCodeAt(0) === 35) {
+      if (!HEX_COLOR_COMMAND_REGEX.test(command)) {
+        continue;
+      }
+      if ((usedMask & CMD_MASK_COLOR) === 0) {
         result.push(command);
-        usedCategories.add("color");
+        usedMask |= CMD_MASK_COLOR;
       }
-      categoryFound = true;
-    } else {
-      // 各カテゴリをチェック
-      for (const [categoryName, categoryCommands] of Object.entries(
-        EXCLUSIVE_COMMAND_CATEGORIES,
-      )) {
-        if (categoryCommands.has(lowerCommand)) {
-          // まだそのカテゴリのコマンドが使われていない場合のみ追加
-          if (!usedCategories.has(categoryName)) {
-            result.push(command);
-            usedCategories.add(categoryName);
-          }
-          categoryFound = true;
-          break;
-        }
-      }
+      continue;
     }
 
-    // どのカテゴリにも属さないコマンド（特殊効果など）はそのまま追加
-    if (!categoryFound) {
+    const lowerCommand = command.toLowerCase();
+    if (!ALLOWED_COMMENT_COMMANDS.has(lowerCommand)) {
+      continue;
+    }
+
+    const catBit = COMMAND_CATEGORY_MASK.get(lowerCommand);
+    if (catBit !== undefined) {
+      if ((usedMask & catBit) === 0) {
+        result.push(command);
+        usedMask |= catBit;
+      }
+    } else {
       result.push(command);
     }
   }
@@ -290,6 +284,10 @@ export function escapeHtml(text: string): string {
  * スラッシュ(/)はそのままにしてURLが壊れないようにする。
  */
 export function sanitizeCommentBody(body: string): string {
+  // 対象文字を含まない場合はコピー・正規表現置換を省略
+  if (!body.includes("&") && !body.includes('"') && !body.includes("'")) {
+    return body;
+  }
   // <と>をそのまま表示するため、手動で最低限のエスケープのみ実行
   return body
     .replace(/&/g, "&amp;") // &を最初にエスケープ（他のエスケープと干渉しないため）

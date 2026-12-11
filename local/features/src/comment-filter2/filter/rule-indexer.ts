@@ -5,7 +5,7 @@
  */
 
 interface AhoCorasickNode {
-  transitions: Map<string, number>;
+  transitions: Map<number, number>;
   failure: number;
   outputs: number[];
 }
@@ -32,14 +32,15 @@ class AhoCorasickMachine {
     }
 
     let nodeIndex = 0;
-    for (const char of pattern) {
+    for (let i = 0; i < pattern.length; i += 1) {
+      const code = pattern.charCodeAt(i);
       const node = this.nodes[nodeIndex];
-      const nextIndex = node.transitions.get(char);
+      const nextIndex = node.transitions.get(code);
       if (nextIndex !== undefined) {
         nodeIndex = nextIndex;
       } else {
         const newIndex = this.nodes.length;
-        node.transitions.set(char, newIndex);
+        node.transitions.set(code, newIndex);
         this.nodes.push(this.createNode());
         nodeIndex = newIndex;
       }
@@ -54,27 +55,28 @@ class AhoCorasickMachine {
     }
 
     const queue: number[] = [];
+    let head = 0;
 
-    // 1文字遷移を初期化
+    // 1コード単位遷移を初期化
     for (const [, nextIndex] of this.nodes[0].transitions.entries()) {
       this.nodes[nextIndex].failure = 0;
       queue.push(nextIndex);
     }
 
     // BFS で failure link を張る
-    while (queue.length > 0) {
-      const current = queue.shift()!;
+    while (head < queue.length) {
+      const current = queue[head++];
       const currentNode = this.nodes[current];
 
-      for (const [char, nextIndex] of currentNode.transitions.entries()) {
+      for (const [code, nextIndex] of currentNode.transitions.entries()) {
         queue.push(nextIndex);
 
         let failure = currentNode.failure;
-        while (failure !== 0 && !this.nodes[failure].transitions.has(char)) {
+        while (failure !== 0 && !this.nodes[failure].transitions.has(code)) {
           failure = this.nodes[failure].failure;
         }
 
-        const fallback = this.nodes[failure].transitions.get(char);
+        const fallback = this.nodes[failure].transitions.get(code);
         this.nodes[nextIndex].failure = fallback !== undefined ? fallback : 0;
         const failureOutputs =
           this.nodes[this.nodes[nextIndex].failure].outputs;
@@ -87,29 +89,43 @@ class AhoCorasickMachine {
     this.built = true;
   }
 
-  public search(text: string): number[] {
+  public searchForEach(
+    text: string,
+    onOutput: (outputId: number) => void,
+  ): void {
     if (!this.built) {
       throw new Error("AhoCorasickMachine must call build() before search().");
     }
 
-    const results: number[] = [];
+    const nodes = this.nodes;
     let nodeIndex = 0;
 
-    for (const char of text) {
-      while (nodeIndex !== 0 && !this.nodes[nodeIndex].transitions.has(char)) {
-        nodeIndex = this.nodes[nodeIndex].failure;
+    for (let i = 0; i < text.length; i += 1) {
+      const code = text.charCodeAt(i);
+      let nextIndex = nodes[nodeIndex].transitions.get(code);
+      while (nextIndex === undefined && nodeIndex !== 0) {
+        nodeIndex = nodes[nodeIndex].failure;
+        nextIndex = nodes[nodeIndex].transitions.get(code);
       }
 
-      const nextIndex = this.nodes[nodeIndex].transitions.get(char);
       if (nextIndex !== undefined) {
         nodeIndex = nextIndex;
       }
 
-      if (this.nodes[nodeIndex].outputs.length > 0) {
-        results.push(...this.nodes[nodeIndex].outputs);
+      const outputs = nodes[nodeIndex].outputs;
+      if (outputs.length > 0) {
+        for (let j = 0; j < outputs.length; j += 1) {
+          onOutput(outputs[j]);
+        }
       }
     }
+  }
 
+  public search(text: string): number[] {
+    const results: number[] = [];
+    this.searchForEach(text, (outputId) => {
+      results.push(outputId);
+    });
     return results;
   }
 
@@ -189,27 +205,37 @@ export class SubstringMatcher {
 
   matchSet(text: string, lowercaseText?: string): Set<number> {
     const resultSet = new Set<number>();
+    this.matchInto(text, lowercaseText, (ruleIndex) => {
+      resultSet.add(ruleIndex);
+    });
+    return resultSet;
+  }
 
+  matchInto(
+    text: string,
+    lowercaseText: string | undefined,
+    onRuleIndex: (ruleIndex: number) => void,
+  ): void {
     if (this.caseSensitiveMachine) {
-      const matches = this.caseSensitiveMachine.search(text);
-      for (const outputId of matches) {
-        for (const ruleIndex of this.caseSensitiveOutputs[outputId]) {
-          resultSet.add(ruleIndex);
+      const outputs = this.caseSensitiveOutputs;
+      this.caseSensitiveMachine.searchForEach(text, (outputId) => {
+        const ruleIndexes = outputs[outputId];
+        for (let i = 0; i < ruleIndexes.length; i += 1) {
+          onRuleIndex(ruleIndexes[i]);
         }
-      }
+      });
     }
 
     if (this.caseInsensitiveMachine) {
       const haystack = lowercaseText ?? text.toLowerCase();
-      const matches = this.caseInsensitiveMachine.search(haystack);
-      for (const outputId of matches) {
-        for (const ruleIndex of this.caseInsensitiveOutputs[outputId]) {
-          resultSet.add(ruleIndex);
+      const outputs = this.caseInsensitiveOutputs;
+      this.caseInsensitiveMachine.searchForEach(haystack, (outputId) => {
+        const ruleIndexes = outputs[outputId];
+        for (let i = 0; i < ruleIndexes.length; i += 1) {
+          onRuleIndex(ruleIndexes[i]);
         }
-      }
+      });
     }
-
-    return resultSet;
   }
 
   hasPatterns(): boolean {

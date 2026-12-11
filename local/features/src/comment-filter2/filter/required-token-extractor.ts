@@ -1,11 +1,18 @@
 import { RegExpParser, type AST } from "@eslint-community/regexpp";
 
 const MIN_TOKEN_LENGTH = 2;
+const MAX_ALTERNATIVE_BRANCHES = 8;
 const parser = new RegExpParser({ ecmaVersion: 2025 });
 
 export interface RequiredTokenRuleCandidate {
   ruleIndex: number;
   tokens: string[];
+  caseSensitive: boolean;
+}
+
+export interface RequiredTokenBranchCandidate {
+  ruleIndex: number;
+  branches: string[][];
   caseSensitive: boolean;
 }
 
@@ -40,6 +47,83 @@ export function extractRequiredLiteralTokens(
   } catch {
     return [];
   }
+}
+
+/**
+ * 共通必須トークンが取れないトップレベル選択（例: `(?:foo|bar)`）について、
+ * 全分岐がそれぞれ安全な必須リテラルを持つ場合に分岐ごとの候補トークン配列を返す。
+ * 1分岐でも安全な必須トークンを持たない場合は空配列を返し、通常評価へ戻す。
+ */
+export function extractRequiredTokenBranches(
+  pattern: string,
+  flags: string,
+): string[][] {
+  try {
+    const ast = parser.parsePattern(pattern, 0, pattern.length, {
+      unicode: flags.includes("u"),
+      unicodeSets: flags.includes("v"),
+    });
+
+    if (containsModifiers(ast.alternatives)) {
+      return [];
+    }
+
+    const common = normalizeAndPrune(
+      requiredTokensAcrossAlternatives(ast.alternatives),
+      flags,
+    );
+    if (common.length > 0) {
+      return [common];
+    }
+
+    // 単一トップレベル要素がグループ（例: `(?:foo|bar)`）ならその内側を展開する
+    const branchAlternatives = unwrapSingleGroupAlternatives(ast.alternatives);
+    if (
+      branchAlternatives.length < 2 ||
+      branchAlternatives.length > MAX_ALTERNATIVE_BRANCHES
+    ) {
+      return [];
+    }
+
+    const branches: string[][] = [];
+    for (const alternative of branchAlternatives) {
+      const tokens = normalizeAndPrune(
+        requiredTokensFromAlternative(alternative),
+        flags,
+      );
+      if (tokens.length === 0) {
+        return [];
+      }
+      branches.push(tokens);
+    }
+
+    return branches;
+  } catch {
+    return [];
+  }
+}
+
+function unwrapSingleGroupAlternatives(
+  alternatives: AST.Alternative[],
+): AST.Alternative[] {
+  if (alternatives.length !== 1) {
+    return alternatives;
+  }
+  const elements = alternatives[0].elements;
+  if (elements.length === 1) {
+    const only = elements[0];
+    if (only.type === "Group" || only.type === "CapturingGroup") {
+      return unwrapSingleGroupAlternatives(only.alternatives);
+    }
+  }
+  return alternatives;
+}
+
+function normalizeAndPrune(tokens: Set<string>, flags: string): string[] {
+  const normalized = flags.includes("i")
+    ? normalizeCaseInsensitiveTokens(tokens, flags)
+    : tokens;
+  return pruneTokens(normalized);
 }
 
 /** 純粋リテラル全体を候補キーにしても JS RegExp と同値かを判定する。 */
@@ -84,6 +168,56 @@ export function selectRequiredTokens(
     })[0];
     if (token !== undefined) {
       selected.set(candidate.ruleIndex, token);
+    }
+  }
+
+  return selected;
+}
+
+/** 分岐ごとの必須トークン候補集合から、各分岐で最もレアかつ長いトークンを選ぶ。 */
+export function selectRequiredTokenBranches(
+  candidates: RequiredTokenBranchCandidate[],
+): Map<number, string[]> {
+  const frequencies = new Map<string, number>();
+  const keyOf = (token: string, caseSensitive: boolean): string =>
+    `${caseSensitive ? "s" : "i"}\0${caseSensitive ? token : token.toLowerCase()}`;
+
+  for (const candidate of candidates) {
+    const uniqueInRule = new Set<string>();
+    for (const branch of candidate.branches) {
+      for (const token of branch) {
+        uniqueInRule.add(token);
+      }
+    }
+    for (const token of uniqueInRule) {
+      const key = keyOf(token, candidate.caseSensitive);
+      frequencies.set(key, (frequencies.get(key) ?? 0) + 1);
+    }
+  }
+
+  const selected = new Map<number, string[]>();
+  for (const candidate of candidates) {
+    const picked: string[] = [];
+    const seen = new Set<string>();
+    for (const branch of candidate.branches) {
+      const token = [...branch].sort((left, right) => {
+        const frequencyDifference =
+          (frequencies.get(keyOf(left, candidate.caseSensitive)) ?? 0) -
+          (frequencies.get(keyOf(right, candidate.caseSensitive)) ?? 0);
+        return frequencyDifference !== 0
+          ? frequencyDifference
+          : compareTokens(left, right);
+      })[0];
+      if (token !== undefined) {
+        const dedupKey = candidate.caseSensitive ? token : token.toLowerCase();
+        if (!seen.has(dedupKey)) {
+          seen.add(dedupKey);
+          picked.push(token);
+        }
+      }
+    }
+    if (picked.length > 0) {
+      selected.set(candidate.ruleIndex, picked);
     }
   }
 

@@ -242,4 +242,43 @@ describe("comment-filter2 nicoru exclusion", () => {
     expect(result.comments).toEqual([]);
     expect(result.logs).toEqual([]);
   });
+
+  test("unspecified include rule with unmet thread nicoru still suppresses forced commands on matched comments", () => {
+    const rules: NgRuleJson[] = [
+      {
+        pattern: "target",
+        flags: "gi",
+        action: { type: "unspecified" },
+        smid: ["ALL"],
+        nicoru_cond: { op: ">=", value: 100, mode: "include" },
+      },
+    ];
+    const thread: CF2Thread = {
+      id: "thread-include-unmet",
+      fork: "main",
+      commentCount: 1,
+      comments: [createComment("1", "target body", 5)],
+    };
+
+    const result = filterJsonThread({
+      thread,
+      preparedRules: prepareJsonRules(rules, "sm9", new Map()),
+      settings: {
+        debugMode: false,
+        isEnabled: true,
+        clearExistingCommands: false,
+        commandSettings: {
+          owner: [],
+          main: ["big", "blue"],
+          easy: [],
+          normal: [],
+        },
+      },
+      regexCache: new Map(),
+      collectLogs: false,
+    });
+
+    expect(result.comments).toHaveLength(1);
+    expect(result.comments[0].commands).toEqual([]);
+  });
 });

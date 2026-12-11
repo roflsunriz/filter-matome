@@ -1,6 +1,6 @@
 import {
   filterJsonThread,
-  prepareJsonRules,
+  PreparedJsonRuleCache,
   JsonRuleMatchEvent,
 } from "@/comment-filter2/filter/json-comment-filter-engine";
 import { CF2Thread, NgRuleJson, Settings } from "@/types/filter-types";
@@ -31,6 +31,8 @@ interface ProcessResponse {
 const ctx: DedicatedWorkerGlobalScope =
   self as unknown as DedicatedWorkerGlobalScope;
 
+const preparedRuleCache = new PreparedJsonRuleCache();
+
 ctx.onmessage = (event: MessageEvent<ProcessRequest>) => {
   const { data } = event;
 
@@ -38,8 +40,10 @@ ctx.onmessage = (event: MessageEvent<ProcessRequest>) => {
     const { threads, rules, currentSmid, settings } = data.payload;
 
     const effectiveSettings: Settings | null = settings ?? null;
-    const regexCache = new Map<string, RegExp>();
-    const preparedRules = prepareJsonRules(rules, currentSmid, regexCache);
+    const { preparedRules, regexCache } = preparedRuleCache.getOrPrepare(
+      rules,
+      currentSmid,
+    );
 
     const processedThreads: CF2Thread[] = [];
     const allLogs: JsonRuleMatchEvent[] = [];

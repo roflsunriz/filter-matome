@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import {
   extractRequiredLiteralTokens,
+  extractRequiredTokenBranches,
   selectRequiredTokens,
 } from "../src/comment-filter2/filter/required-token-extractor";
 import {
   filterJsonThread,
+  PreparedJsonRuleCache,
   prepareJsonRules,
   type PreparedJsonRuleSet,
 } from "../src/comment-filter2/filter/json-comment-filter-engine";
@@ -261,5 +263,57 @@ describe("必須トークン候補索引", () => {
   test("Unicode ignoreCase の純粋リテラルを誤って候補除外しない", () => {
     expect(new RegExp("s", "iu").test("ſ")).toBeTrue();
     expect(filterBodies([hideRule("s", "iu")], ["ſ"])).toEqual([]);
+  });
+
+  test("全分岐が安全な必須トークンを持つ選択パターンを複数候補へ展開し総当たりと一致する", () => {
+    expect(
+      extractRequiredTokenBranches("(?:spamword|trollword)", "gi"),
+    ).toEqual([["spamword"], ["trollword"]]);
+    expect(extractRequiredTokenBranches("foo.*end|bar.*end", "g")).toEqual([
+      ["end"],
+    ]);
+    expect(extractRequiredTokenBranches("foo|.*", "g")).toEqual([]);
+    expect(extractRequiredTokenBranches("(?:foo|bar)?", "g")).toEqual([]);
+    expect(
+      extractRequiredTokenBranches("a1|a2|a3|a4|a5|a6|a7|a8|a9", "g"),
+    ).toEqual([]);
+
+    const rules = [
+      hideRule("(?:spamword|trollword)", "gi"),
+      hideRule("alpha.*1|beta.*2", "g"),
+    ];
+    const bodies = [
+      "ordinary comment",
+      "contains SPAMWORD here",
+      "contains trollword here",
+      "alpha---1",
+      "beta---2",
+      "alpha---2",
+    ];
+    expect(filterBodies(rules, bodies)).toEqual(
+      filterBodies(rules, bodies, true),
+    );
+  });
+
+  test("PreparedJsonRuleCache は同一ルール・SMID でキャッシュを再利用し変更時に再構築する", () => {
+    const cache = new PreparedJsonRuleCache();
+    const rules = [hideRule("(?:spamword|trollword)", "gi")];
+
+    const first = cache.getOrPrepare(rules, "sm9");
+    expect(first.cacheHit).toBe(false);
+
+    const second = cache.getOrPrepare(rules, "sm9");
+    expect(second.cacheHit).toBe(true);
+    expect(second.preparedRules).toBe(first.preparedRules);
+
+    const smidChanged = cache.getOrPrepare(rules, "sm10");
+    expect(smidChanged.cacheHit).toBe(false);
+    expect(smidChanged.preparedRules).not.toBe(first.preparedRules);
+
+    const ruleChanged = cache.getOrPrepare(
+      [...rules, hideRule("extra")],
+      "sm10",
+    );
+    expect(ruleChanged.cacheHit).toBe(false);
   });
 });

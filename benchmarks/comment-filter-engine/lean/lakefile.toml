@@ -1,0 +1,6 @@
+name = "comment_filter_engine"
+version = "0.1.0"
+defaultTargets = ["CommentFilter2"]
+
+[[lean_lib]]
+name = "CommentFilter2"

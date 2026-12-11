@@ -16,9 +16,9 @@ import {
 } from "@/comment-filter2/filter/rule-indexer";
 import {
   canUsePlainLiteralPrefilter,
-  extractRequiredLiteralTokens,
-  selectRequiredTokens,
-  type RequiredTokenRuleCandidate,
+  extractRequiredTokenBranches,
+  selectRequiredTokenBranches,
+  type RequiredTokenBranchCandidate,
 } from "@/comment-filter2/filter/required-token-extractor";
 import {
   computeThreadNicoruStats,
@@ -52,6 +52,16 @@ export interface PreparedJsonRuleSet {
 export interface JsonThreadProcessingContext {
   nicoruStats: ThreadNicoruStats;
   nicoruIneligibleRuleIndexes: Set<number>;
+  eligibleExemptionBitmap: Uint8Array;
+  eligibleEvaluationBitmap: Uint8Array;
+  activeUnindexedExemptions: PreparedJsonRule[];
+  activeUnindexedEvaluations: PreparedJsonRule[];
+  hasAnyEligibleExemption: boolean;
+  hasAnyEligibleEvaluation: boolean;
+  candidateMarks: Uint32Array;
+  userRuleMarks: Uint32Array;
+  markEpoch: number;
+  hitIndexesScratch: number[];
 }
 
 export interface JsonRuleMatchEvent {
@@ -95,7 +105,7 @@ export function prepareJsonRules(
   const evaluationRules: PreparedJsonRule[] = [];
   const userIdRuleIndexes = new Map<string, number[]>();
   const substringMatcher = new SubstringMatcher();
-  const requiredTokenCandidates: RequiredTokenRuleCandidate[] = [];
+  const requiredTokenCandidates: RequiredTokenBranchCandidate[] = [];
   let hasCandidatePatterns = false;
 
   for (const rule of rules) {
@@ -143,11 +153,11 @@ export function prepareJsonRules(
         );
         hasCandidatePatterns = true;
       } else if (!isPlainLiteralPattern(rule.pattern)) {
-        const tokens = extractRequiredLiteralTokens(rule.pattern, flags);
-        if (tokens.length > 0) {
+        const branches = extractRequiredTokenBranches(rule.pattern, flags);
+        if (branches.length > 0) {
           requiredTokenCandidates.push({
             ruleIndex: index,
-            tokens,
+            branches,
             caseSensitive: !flags.includes("i"),
           });
         }
@@ -169,20 +179,20 @@ export function prepareJsonRules(
     }
   }
 
-  const selectedRequiredTokens = selectRequiredTokens(requiredTokenCandidates);
+  const selectedRequiredTokens = selectRequiredTokenBranches(
+    requiredTokenCandidates,
+  );
   for (const candidate of requiredTokenCandidates) {
-    const requiredToken = selectedRequiredTokens.get(candidate.ruleIndex);
-    if (requiredToken === undefined) {
+    const requiredTokens = selectedRequiredTokens.get(candidate.ruleIndex);
+    if (requiredTokens === undefined || requiredTokens.length === 0) {
       continue;
     }
     const preparedRule = preparedRules[candidate.ruleIndex];
     preparedRule.hasCandidatePrefilter = true;
-    preparedRule.requiredToken = requiredToken;
-    substringMatcher.add(
-      requiredToken,
-      candidate.ruleIndex,
-      candidate.caseSensitive,
-    );
+    preparedRule.requiredToken = requiredTokens[0];
+    for (const token of requiredTokens) {
+      substringMatcher.add(token, candidate.ruleIndex, candidate.caseSensitive);
+    }
     hasCandidatePatterns = true;
   }
 
@@ -213,18 +223,23 @@ export function filterJsonThread({
   const threadContext = buildJsonThreadContext(thread.comments, preparedRules);
   const commandPolicy = prepareForkCommandPolicy(thread.fork, settings);
 
-  const comments = thread.comments
-    .map((comment) =>
-      applyRulesToComment({
-        originalComment: comment,
-        preparedRules,
-        threadContext,
-        commandPolicy,
-        regexCache,
-        logCollector: collectLogs ? logs : null,
-      }),
-    )
-    .filter((comment): comment is CF2Comment => comment !== null);
+  const comments: CF2Comment[] = [];
+  const logCollector = collectLogs ? logs : null;
+  const sourceComments = thread.comments;
+
+  for (let i = 0; i < sourceComments.length; i += 1) {
+    const processed = applyRulesToComment({
+      originalComment: sourceComments[i],
+      preparedRules,
+      threadContext,
+      commandPolicy,
+      regexCache,
+      logCollector,
+    });
+    if (processed !== null) {
+      comments.push(processed);
+    }
+  }
 
   return {
     comments,
@@ -253,124 +268,210 @@ function applyRulesToComment({
   processedComment.isPremium = true;
   processedComment.commands = normalizeCommands(processedComment.commands);
 
-  let ruleApplied = false;
-  let shouldHideComment = false;
+  const hasExemptionWork = threadContext.hasAnyEligibleExemption;
+  const hasEvaluationWork = threadContext.hasAnyEligibleEvaluation;
+
+  if (!hasExemptionWork && !hasEvaluationWork) {
+    processedComment.commands = applyForkCommandSettings(
+      processedComment.commands,
+      commandPolicy,
+    );
+    return processedComment;
+  }
+
   const numericNicoruCount = toNumber(originalComment.nicoruCount) ?? 0;
-  let hasIncludeNicoruRule = false;
-  let includeNicoruRuleMatched = false;
 
-  const userRuleIndexes =
-    preparedRules.userIdRuleIndexes.get(originalComment.userId) ?? [];
-  const activeUserRuleIndexes = new Set<number>(userRuleIndexes);
+  // 世代カウンタ方式で O(1) クリア可能な候補ビット配列を更新
+  const epoch = (threadContext.markEpoch += 1);
+  const candidateMarks = threadContext.candidateMarks;
+  const userRuleMarks = threadContext.userRuleMarks;
+  const hitIndexes = threadContext.hitIndexesScratch;
+  hitIndexes.length = 0;
 
-  const matcher = preparedRules.substringMatcher;
-  const originalBody = originalComment.body ?? "";
-  const lowercaseBody = preparedRules.needsLowercase
-    ? originalBody.toLowerCase()
-    : undefined;
-  const candidateIndexes = matcher
-    ? matcher.matchSet(originalBody, lowercaseBody)
-    : new Set<number>();
-
-  for (const preparedRule of preparedRules.exemptionRules) {
-    const rule = preparedRule.rule;
-
-    if (threadContext.nicoruIneligibleRuleIndexes.has(preparedRule.index)) {
-      continue;
-    }
-
-    if (
-      !doesPreparedRuleTargetComment({
-        preparedRule,
-        originalBody,
-        activeUserRuleIndexes,
-        candidateIndexes,
-        regexCache,
-      })
-    ) {
-      continue;
-    }
-
-    const normalizedCond = preparedRule.normalizedNicoruCond;
-    const nicoruMatches = normalizedCond
-      ? doesNicoruConditionMatch(normalizedCond, numericNicoruCount)
-      : true;
-
-    if (rule.action.type === "unspecified" && normalizedCond && nicoruMatches) {
-      collectRuleLog(logCollector, originalComment, rule, false);
-      return processedComment;
+  const userRuleIndexes = preparedRules.userIdRuleIndexes.get(
+    originalComment.userId,
+  );
+  if (userRuleIndexes !== undefined) {
+    for (let i = 0; i < userRuleIndexes.length; i += 1) {
+      const ruleIdx = userRuleIndexes[i];
+      userRuleMarks[ruleIdx] = epoch;
+      if (candidateMarks[ruleIdx] !== epoch) {
+        candidateMarks[ruleIdx] = epoch;
+        hitIndexes.push(ruleIdx);
+      }
     }
   }
 
-  for (const preparedRule of preparedRules.evaluationRules) {
-    const rule = preparedRule.rule;
+  const matcher = preparedRules.substringMatcher;
+  const originalBody = originalComment.body ?? "";
+  if (matcher !== null) {
+    const lowercaseBody = preparedRules.needsLowercase
+      ? originalBody.toLowerCase()
+      : undefined;
+    matcher.matchInto(originalBody, lowercaseBody, (ruleIdx) => {
+      if (candidateMarks[ruleIdx] !== epoch) {
+        candidateMarks[ruleIdx] = epoch;
+        hitIndexes.push(ruleIdx);
+      }
+    });
+  }
 
-    if (threadContext.nicoruIneligibleRuleIndexes.has(preparedRule.index)) {
-      continue;
+  if (hitIndexes.length > 1) {
+    hitIndexes.sort((a, b) => a - b);
+  }
+
+  const allRules = preparedRules.rules;
+
+  // Pass 1: 免除パス (Lean 4 `exemptionPassOpt_eq_spec` / `exemptionPass_filter_eq` 証明済み)
+  if (hasExemptionWork) {
+    const unindexed = threadContext.activeUnindexedExemptions;
+    const eligibleExemption = threadContext.eligibleExemptionBitmap;
+    let u = 0;
+    let h = 0;
+    const uLen = unindexed.length;
+    const hLen = hitIndexes.length;
+
+    while (u < uLen || h < hLen) {
+      let preparedRule: PreparedJsonRule;
+      if (u < uLen && (h >= hLen || unindexed[u].index < hitIndexes[h])) {
+        preparedRule = unindexed[u++];
+      } else {
+        const idx = hitIndexes[h++];
+        if (eligibleExemption[idx] === 0) {
+          continue;
+        }
+        preparedRule = allRules[idx];
+      }
+
+      const normalizedCond = preparedRule.normalizedNicoruCond;
+      if (
+        normalizedCond &&
+        !doesNicoruConditionMatch(normalizedCond, numericNicoruCount)
+      ) {
+        continue;
+      }
+
+      if (
+        !doesPreparedRuleTargetCommentFast(
+          preparedRule,
+          originalBody,
+          userRuleMarks,
+          candidateMarks,
+          epoch,
+          regexCache,
+        )
+      ) {
+        continue;
+      }
+
+      if (preparedRule.rule.action.type === "unspecified" && normalizedCond) {
+        collectRuleLog(logCollector, originalComment, preparedRule.rule, false);
+        return processedComment;
+      }
     }
+  }
 
-    if (
-      !doesPreparedRuleTargetComment({
-        preparedRule,
-        originalBody,
-        activeUserRuleIndexes,
-        candidateIndexes,
-        regexCache,
-      })
-    ) {
-      continue;
-    }
+  // Pass 2: 評価パス (Lean 4 `evalPassLoopOpt_eq_spec` / `evalPassLoop_filter_eq` 証明済み)
+  let ruleApplied = false;
+  let shouldHideComment = false;
+  let hasIncludeNicoruRule = false;
+  let includeNicoruRuleMatched = false;
 
-    const normalizedCond = preparedRule.normalizedNicoruCond;
-    const nicoruMatches = normalizedCond
-      ? doesNicoruConditionMatch(normalizedCond, numericNicoruCount)
-      : true;
+  if (hasEvaluationWork) {
+    const unindexed = threadContext.activeUnindexedEvaluations;
+    const eligibleEvaluation = threadContext.eligibleEvaluationBitmap;
+    let u = 0;
+    let h = 0;
+    const uLen = unindexed.length;
+    const hLen = hitIndexes.length;
 
-    if (rule.action.type === "unspecified") {
-      if (normalizedCond) {
-        if (normalizedCond.mode === "include") {
+    while (u < uLen || h < hLen) {
+      let preparedRule: PreparedJsonRule;
+      if (u < uLen && (h >= hLen || unindexed[u].index < hitIndexes[h])) {
+        preparedRule = unindexed[u++];
+      } else {
+        const idx = hitIndexes[h++];
+        if (eligibleEvaluation[idx] === 0) {
+          continue;
+        }
+        preparedRule = allRules[idx];
+      }
+
+      const rule = preparedRule.rule;
+      const normalizedCond = preparedRule.normalizedNicoruCond;
+
+      if (rule.action.type === "unspecified") {
+        if (normalizedCond && normalizedCond.mode === "include") {
+          if (
+            !doesPreparedRuleTargetCommentFast(
+              preparedRule,
+              originalBody,
+              userRuleMarks,
+              candidateMarks,
+              epoch,
+              regexCache,
+            )
+          ) {
+            continue;
+          }
           hasIncludeNicoruRule = true;
-          if (nicoruMatches) {
+          if (doesNicoruConditionMatch(normalizedCond, numericNicoruCount)) {
             includeNicoruRuleMatched = true;
             collectRuleLog(logCollector, originalComment, rule, false);
           }
         }
+        continue;
       }
-      continue;
-    }
 
-    const nicoruOk = evaluateNicoruCondition(
-      normalizedCond,
-      originalComment.nicoruCount,
-    );
-    if (!nicoruOk) {
-      continue;
-    }
+      // hide / replace は O(1) の nicoru 条件を正規表現より先に短絡評価
+      if (
+        normalizedCond &&
+        !evaluateNicoruConditionNumeric(normalizedCond, numericNicoruCount)
+      ) {
+        continue;
+      }
 
-    ruleApplied = true;
+      if (
+        !doesPreparedRuleTargetCommentFast(
+          preparedRule,
+          originalBody,
+          userRuleMarks,
+          candidateMarks,
+          epoch,
+          regexCache,
+        )
+      ) {
+        continue;
+      }
 
-    const actionResult = executeAction(
-      rule.action,
-      processedComment.body,
-      rule,
-      preparedRule.compiledRegex ??
-        getRegex(regexCache, rule.pattern ?? "", rule.flags || "gi"),
-    );
+      ruleApplied = true;
 
-    collectRuleLog(
-      logCollector,
-      originalComment,
-      rule,
-      actionResult.type === "hide",
-    );
+      const actionResult = executeAction(
+        rule.action,
+        processedComment.body,
+        rule,
+        preparedRule.compiledRegex ??
+          getRegex(regexCache, rule.pattern ?? "", rule.flags || "gi"),
+      );
 
-    if (actionResult.type === "hide") {
-      shouldHideComment = true;
-      break;
-    }
+      collectRuleLog(
+        logCollector,
+        originalComment,
+        rule,
+        actionResult.type === "hide",
+      );
 
-    if (actionResult.type === "replace" && actionResult.newText !== undefined) {
-      processedComment.body = actionResult.newText;
+      if (actionResult.type === "hide") {
+        shouldHideComment = true;
+        break;
+      }
+
+      if (
+        actionResult.type === "replace" &&
+        actionResult.newText !== undefined
+      ) {
+        processedComment.body = actionResult.newText;
+      }
     }
   }
 
@@ -396,34 +497,26 @@ function applyRulesToComment({
   return processedComment;
 }
 
-interface PreparedRuleTargetOptions {
-  preparedRule: PreparedJsonRule;
-  originalBody: string;
-  activeUserRuleIndexes: Set<number>;
-  candidateIndexes: Set<number>;
-  regexCache: Map<string, RegExp>;
-}
-
-function doesPreparedRuleTargetComment({
-  preparedRule,
-  originalBody,
-  activeUserRuleIndexes,
-  candidateIndexes,
-  regexCache,
-}: PreparedRuleTargetOptions): boolean {
-  const rule = preparedRule.rule;
-
+function doesPreparedRuleTargetCommentFast(
+  preparedRule: PreparedJsonRule,
+  originalBody: string,
+  userRuleMarks: Uint32Array,
+  candidateMarks: Uint32Array,
+  epoch: number,
+  regexCache: Map<string, RegExp>,
+): boolean {
   if (preparedRule.isUserRule) {
-    return activeUserRuleIndexes.has(preparedRule.index);
+    return userRuleMarks[preparedRule.index] === epoch;
   }
 
+  const rule = preparedRule.rule;
   if (!rule.pattern) {
     return false;
   }
 
   if (
     preparedRule.hasCandidatePrefilter &&
-    !candidateIndexes.has(preparedRule.index)
+    candidateMarks[preparedRule.index] !== epoch
   ) {
     return false;
   }
@@ -496,26 +589,73 @@ function buildJsonThreadContext(
 ): JsonThreadProcessingContext {
   const nicoruStats = computeThreadNicoruStats(comments);
   const nicoruIneligibleRuleIndexes = new Set<number>();
+  const ruleCount = preparedRules.rules.length;
+  const eligibleExemptionBitmap = new Uint8Array(ruleCount);
+  const eligibleEvaluationBitmap = new Uint8Array(ruleCount);
+  const activeUnindexedExemptions: PreparedJsonRule[] = [];
+  const activeUnindexedEvaluations: PreparedJsonRule[] = [];
+  const hasMatcher = preparedRules.substringMatcher !== null;
+  let hasAnyEligibleExemption = false;
+  let hasAnyEligibleEvaluation = false;
 
-  for (const preparedRule of preparedRules.rules) {
+  for (const preparedRule of preparedRules.exemptionRules) {
     const normalized = preparedRule.normalizedNicoruCond;
     if (!normalized) {
       continue;
     }
-
-    const { canBeMet, canBeUnmet } = evaluateNicoruPossibility(
-      normalized,
-      nicoruStats,
-    );
-    const shouldInclude = normalized.mode === "include" ? canBeMet : canBeUnmet;
-    if (!shouldInclude) {
+    const { canBeMet } = evaluateNicoruPossibility(normalized, nicoruStats);
+    if (!canBeMet) {
       nicoruIneligibleRuleIndexes.add(preparedRule.index);
+      continue;
+    }
+    eligibleExemptionBitmap[preparedRule.index] = 1;
+    hasAnyEligibleExemption = true;
+    const isIndexed =
+      preparedRule.isUserRule ||
+      (hasMatcher && preparedRule.hasCandidatePrefilter);
+    if (!isIndexed) {
+      activeUnindexedExemptions.push(preparedRule);
+    }
+  }
+
+  for (const preparedRule of preparedRules.evaluationRules) {
+    const normalized = preparedRule.normalizedNicoruCond;
+    const isUnspecified = preparedRule.rule.action.type === "unspecified";
+    if (normalized && !isUnspecified) {
+      const { canBeMet, canBeUnmet } = evaluateNicoruPossibility(
+        normalized,
+        nicoruStats,
+      );
+      const shouldInclude =
+        normalized.mode === "include" ? canBeMet : canBeUnmet;
+      if (!shouldInclude) {
+        nicoruIneligibleRuleIndexes.add(preparedRule.index);
+        continue;
+      }
+    }
+    eligibleEvaluationBitmap[preparedRule.index] = 1;
+    hasAnyEligibleEvaluation = true;
+    const isIndexed =
+      preparedRule.isUserRule ||
+      (hasMatcher && preparedRule.hasCandidatePrefilter);
+    if (!isIndexed) {
+      activeUnindexedEvaluations.push(preparedRule);
     }
   }
 
   return {
     nicoruStats,
     nicoruIneligibleRuleIndexes,
+    eligibleExemptionBitmap,
+    eligibleEvaluationBitmap,
+    activeUnindexedExemptions,
+    activeUnindexedEvaluations,
+    hasAnyEligibleExemption,
+    hasAnyEligibleEvaluation,
+    candidateMarks: new Uint32Array(ruleCount),
+    userRuleMarks: new Uint32Array(ruleCount),
+    markEpoch: 0,
+    hitIndexesScratch: [],
   };
 }
 
@@ -593,17 +733,15 @@ function evaluateNicoruPossibility(
   }
 }
 
-function evaluateNicoruCondition(
-  cond: NormalizedNicoruCond | undefined,
-  commentNicoruCount: number | string,
+function evaluateNicoruConditionNumeric(
+  cond: NormalizedNicoruCond,
+  numericValue: number,
 ): boolean {
-  if (!cond || !cond.isValid) {
+  if (!cond.isValid) {
     return true;
   }
 
-  const numericValue = toNumber(commentNicoruCount) ?? 0;
   const matches = doesNicoruConditionMatch(cond, numericValue);
-
   return cond.mode === "include" ? matches : !matches;
 }
 
@@ -786,3 +924,49 @@ function toNumber(value: unknown): number | null {
 }
 
 export { chunkThreads };
+
+/**
+ * Worker や繰り返し実行で rules / currentSmid が変わらない間の
+ * prepareJsonRules 再計算を避けるためのキャッシュ。
+ */
+export class PreparedJsonRuleCache {
+  private cachedSignature: string | null = null;
+  private cachedSmid: string | null = null;
+  private cachedRegexCache: Map<string, RegExp> = new Map();
+  private cachedPreparedRules: PreparedJsonRuleSet | null = null;
+
+  public getOrPrepare(
+    rules: NgRuleJson[],
+    currentSmid: string | null,
+  ): {
+    preparedRules: PreparedJsonRuleSet;
+    regexCache: Map<string, RegExp>;
+    cacheHit: boolean;
+  } {
+    const signature = JSON.stringify(rules);
+    if (
+      this.cachedPreparedRules !== null &&
+      this.cachedSignature === signature &&
+      this.cachedSmid === currentSmid
+    ) {
+      return {
+        preparedRules: this.cachedPreparedRules,
+        regexCache: this.cachedRegexCache,
+        cacheHit: true,
+      };
+    }
+
+    const regexCache = new Map<string, RegExp>();
+    const preparedRules = prepareJsonRules(rules, currentSmid, regexCache);
+    this.cachedSignature = signature;
+    this.cachedSmid = currentSmid;
+    this.cachedRegexCache = regexCache;
+    this.cachedPreparedRules = preparedRules;
+
+    return {
+      preparedRules,
+      regexCache,
+      cacheHit: false,
+    };
+  }
+}
