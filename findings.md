@@ -23,3 +23,4 @@
 - mlinkのSPA再初期化は処理中の後続遷移を破棄せず、完了後に最新DOMで再実行する。Watch専用moduleは非対象ページへの離脱で破棄されるため、再入場時に同じinstanceが渡されてもObserver、timer、DOM、非同期metadataを世代管理して再構築できる状態を保つ。
 - GitHubのIssue導線は匿名Playwrightでリポジトリ、Issue一覧、サインイン画面まで実撮影できる。Issueフォームは認証が必要なため既存プロフィールやCookieを撮影へ流用せず、利用者向け文書は`template=bug_report.yml`／`feature_request.yml`の直接リンクと追跡中YAMLの項目説明を正本にする。赤い案内は固定座標でなく撮影時のDOM矩形から生成する。
 - Mylist2の動的モーダルは同時表示される場合があるため、追加後に`document.querySelector`や重複するIDを文書全体から引き直さない。生成したルート要素を保持し、その配下だけでボタン・入力を取得する。動画移動後などに完了通知が重なる条件は、手前と奥を順に閉じて残存0件になるChromium回帰テストで確認する。
+- comment-filter2のJSONエンジンは、Lean 4（`benchmarks/comment-filter-engine/lean/`）でスレッド単位Nicoru枝刈り・スパース候補駆動（`unindexed ∪ hits` のindex昇順2ポインタマージ）・Nicoru先行短絡・4-bitコマンド排他マスクの同値性を`sorry`ゼロで証明した。`action = unspecified ∧ mode = include`のルールはスレッド内`canBeMet = false`でも`hasIncludeNicoruRule`の判定に影響するため、評価パスからは枝刈り対象外とする。またテストが`PreparedJsonRuleSet`生成後に`substringMatcher`や`hasCandidatePrefilter`を書き換えるため、未索引ルール一覧は`buildJsonThreadContext`内で構築する（2026-12-11確認）。

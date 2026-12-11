@@ -6,6 +6,20 @@
 
 ## [Unreleased]
 
+## [#262] - 2026-12-11
+
+### Changed
+
+- 【comment-filter2】Lean 4（`benchmarks/comment-filter-engine/lean/`）でフィルタエンジンの形式仕様と同値性証明を作成し、証明済み最適化（スレッド単位のニコる条件事前枝刈り・スパース候補駆動評価・ニコる条件の先行短絡・UTF-16コード単位Aho-Corasickとゼロアロケーション候補収集・4-bitコマンド排他マスク・本文サニタイズ短絡）を本番TypeScriptエンジンへ適用した。
+- 【comment-filter2】トップレベル選択パターン（例: `(?:foo|bar)`）の全分岐必須トークン展開と、Web Workerでの`PreparedJsonRuleCache`によるルール準備キャッシュを追加した。2,000コメント×1,000ルールベンチの中央値が8.77 msから0.45〜0.53 msへ高速化した。
+- 【comment-filter2】`benchmarks/comment-filter-engine/`にフルエンジンの多言語実装（TypeScript Bun/Node・C11・Rust Native/WASM・Java 21・Python 3）と出力完全一致検証付きベンチマークを追加した。
+- 【依存関係】DOMPurify 3.5.1、fflate 0.8.4、hls.js 1.7.5、regexpp 4.12.4、Playwright 1.66.0、ESLint 10.16.0、Prettier 3.10.2、typescript-eslint 8.75.0、Node.js型定義、`cross-spawn` / `minimatch` override を更新し、`bun audit` の既知脆弱性 0 件を確認した。TypeScriptは解析ツールの対応範囲にある 6.0.3 を維持した。
+- リリース番号、READMEのlatestバッジ、原宿風Watch stylesheetの版付きURLを262へ同期した。
+
+### Fixed
+
+- 【comment-filter2】`action = unspecified` かつ `nicoru_cond.mode = include` のルールについて、スレッド内でニコる条件を満たすコメントが0件の場合に評価パスから誤って枝刈りされ、`hasIncludeNicoruRule` によるコマンド適用抑止が効かなくなるエッジケースを修正した。
+
 ## [#261] - 2026-11-17
 
 ### Fixed

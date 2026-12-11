@@ -1,5 +1,13 @@
 # 検証手順
 
+## #262 公開前検証（2026-12-11）
+
+- Lean 4.36.0 (`benchmarks/comment-filter-engine/lean/`) で参照仕様 (`Spec.lean`)・最適化モデル (`Optimized.lean`)・同値性証明 (`Equivalence.lean`) を作成し、`lake build` が警告 0・エラー 0・`sorry` 0 で完了することを確認した。
+- 証明済み最適化（スレッド単位 Nicoru 枝刈り・スパース候補駆動評価・Nicoru 先行短絡・UTF-16 コード単位 Aho-Corasick・4-bit コマンド排他マスク・本文サニタイズ短絡）に加え、選択パターン（例: `(?:foo|bar)`）の全分岐必須トークン展開および Web Worker の `PreparedJsonRuleCache` を本番 TypeScript エンジンへ適用した。
+- `bun run benchmark:comment-filter-engine` で全 7 ランタイム（TypeScript Bun 1.4.0 / TypeScript Node.js v26.15.0 / C11 Clang 23.1.7 `-O3 -march=native` / Rust 1.99.1 Native / Rust WASM / Java 21 / Python 3.14.10）を実行し、Workload A（2,000件, digest `4e4759c40f924747`, TS Bun 中央値 0.4533 ms）および Workload B（3,941件, digest `8a48db97f9b70300`, TS Bun 中央値 9.8012 ms）のすべてで出力件数と FNV-1a 64bit ダイジェストが完全一致することを確認した。
+- 依存関係（DOMPurify 3.5.1、fflate 0.8.4、hls.js 1.7.5、regexpp 4.12.4、Playwright 1.66.0、ESLint 10.16.0、Prettier 3.10.2、typescript-eslint 8.75.0、`@types/node` 26.6.12、`cross-spawn` / `minimatch` override）を更新し、`bun audit` は 107 パッケージで既知脆弱性 0 件を確認した。TypeScript は解析ツールの対応範囲にある 6.0.3 を維持した。
+- `local/features` で `bun run verify`（Prettier・ESLint・TypeScript 型検査・単体 285 件・Chromium E2E 94 件・全体ビルド 39 ファイル）がすべて合格した。パッケージ版、`README.md` の latest バッジ、原宿風 Watch CSS URL を 262 へ同期した。実利用プロフィール・NicoCache_nl 実経路での目視確認は未実施。
+
 ## #261 公開前検証（2026-11-17）
 
 - 前回タグ`#260`以降の全コミットと実差分を確認し、Mylist2のヘルプアイコン修正とREADME本文復元をCHANGELOGへ記載した。package版、READMEバッジ、原宿風Watchの2か所のCSS URLを261へ同期した。
