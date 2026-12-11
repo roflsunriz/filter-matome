@@ -12,7 +12,8 @@ export class FilterLogger {
 
   // ログバッファリング用の静的プロパティ
   private static logBuffer: CF2FilterLogEntry[] = [];
-  private static sendTimerId: number | null = null;
+  private static bufferedKeys: Set<string> = new Set();
+  private static sendTimerId: ReturnType<typeof setTimeout> | null = null;
   private static isLogSendingEnabled = true; // ログ送信機能の有効/無効フラグ
 
   /**
@@ -27,28 +28,29 @@ export class FilterLogger {
   }
 
   /**
-   * ログをバッファに追加（重複チェック付き）
+   * ログをバッファに追加（永続キーSetによる O(|logs|) 重複チェック付き）
    */
   public static addLogsToBuffer(logs: CF2FilterLogEntry[]): void {
     if (!this.isLogSendingEnabled || logs.length === 0) {
       return;
     }
 
-    // 重複チェック用のキー生成関数
-    const createLogKey = (log: CF2FilterLogEntry): string => {
-      return `${log.videoId}:${log.userId}:${log.comment}:${JSON.stringify(log.filterDetails)}`;
-    };
+    // Lean 4 `dedup_append_invariant` / `logger_buffer_quadratic_bottleneck`:
+    // 永続 Set を維持して毎回 O(B) の Set 再構築と JSON.stringify を撤廃
+    let addedCount = 0;
+    for (let i = 0; i < logs.length; i += 1) {
+      const log = logs[i];
+      const key = `${log.videoId}:${log.userId}:${log.comment}:${JSON.stringify(log.filterDetails)}`;
+      if (!this.bufferedKeys.has(key)) {
+        this.bufferedKeys.add(key);
+        this.logBuffer.push(log);
+        addedCount += 1;
+      }
+    }
 
-    // 既存のログのキーセットを作成
-    const existingKeys = new Set(this.logBuffer.map(createLogKey));
-
-    // 重複していないログのみを追加
-    const newLogs = logs.filter((log) => !existingKeys.has(createLogKey(log)));
-
-    if (newLogs.length > 0) {
-      this.logBuffer.push(...newLogs);
-      window.logger?.debug(
-        `[FilterLogger] Added ${newLogs.length} new logs to buffer (total: ${this.logBuffer.length})`,
+    if (addedCount > 0) {
+      globalThis.window?.logger?.debug(
+        `[FilterLogger] Added ${addedCount} new logs to buffer (total: ${this.logBuffer.length})`,
       );
 
       // debounce送信をスケジュール
@@ -66,7 +68,7 @@ export class FilterLogger {
     }
 
     // 新しいタイマーを設定
-    this.sendTimerId = window.setTimeout(() => {
+    this.sendTimerId = globalThis.setTimeout(() => {
       void this.flushLogBuffer();
     }, this.DEBOUNCE_DELAY);
   }
@@ -86,9 +88,10 @@ export class FilterLogger {
       this.sendTimerId = null;
     }
 
-    // バッファからログを取り出す（バッファをクリア）
+    // バッファからログを取り出す（バッファと重複キーSetをクリア）
     const logsToSend = [...this.logBuffer];
     this.logBuffer = [];
+    this.bufferedKeys.clear();
 
     window.logger?.info(
       `[FilterLogger] Flushing ${logsToSend.length} logs from buffer`,

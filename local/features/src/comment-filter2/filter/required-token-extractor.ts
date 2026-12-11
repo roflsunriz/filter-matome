@@ -375,25 +375,56 @@ function isSafeCaseInsensitiveCharacter(
   return !unicodeCaseFolding && (char.codePointAt(0) ?? 0) <= 0x7f;
 }
 
-function pruneTokens(tokens: Set<string>): string[] {
-  const candidates = [...tokens].filter(
-    (token) => Array.from(token).length >= MIN_TOKEN_LENGTH,
-  );
+function countCodePoints(str: string): number {
+  let count = 0;
+  for (let i = 0; i < str.length; i += 1) {
+    const code = str.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
+      const next = str.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        i += 1;
+      }
+    }
+    count += 1;
+  }
+  return count;
+}
 
-  return candidates
-    .filter(
-      (token) =>
-        !candidates.some(
-          (other) =>
-            other !== token &&
-            other.length > token.length &&
-            other.includes(token),
-        ),
-    )
-    .sort(compareTokens);
+function pruneTokens(tokens: Set<string>): string[] {
+  const entries: Array<{ token: string; cpLen: number }> = [];
+  for (const token of tokens) {
+    const cpLen = countCodePoints(token);
+    if (cpLen >= MIN_TOKEN_LENGTH) {
+      entries.push({ token, cpLen });
+    }
+  }
+
+  entries.sort((left, right) => {
+    const lenDiff = right.cpLen - left.cpLen;
+    return lenDiff !== 0 ? lenDiff : left.token.localeCompare(right.token);
+  });
+
+  // 長いトークンから順に確定し、既存の長いトークンに包含される短いトークンを除外
+  const kept: string[] = [];
+  for (let i = 0; i < entries.length; i += 1) {
+    const candidate = entries[i].token;
+    let subsumed = false;
+    for (let j = 0; j < kept.length; j += 1) {
+      const longer = kept[j];
+      if (longer.length > candidate.length && longer.includes(candidate)) {
+        subsumed = true;
+        break;
+      }
+    }
+    if (!subsumed) {
+      kept.push(candidate);
+    }
+  }
+
+  return kept;
 }
 
 function compareTokens(left: string, right: string): number {
-  const lengthDifference = Array.from(right).length - Array.from(left).length;
+  const lengthDifference = countCodePoints(right) - countCodePoints(left);
   return lengthDifference !== 0 ? lengthDifference : left.localeCompare(right);
 }

@@ -535,80 +535,84 @@ export abstract class FilterStorageCore {
   }
 
   /**
-   * 設定を取得（JSON形式フラグ対応）
+   * 設定を取得（JSON形式フラグ対応・通常読み取りは readonly トランザクションを使用）
    */
   public async getSettings(): Promise<Settings & { useJsonFormat?: boolean }> {
     if (!this.db) {
       throw new Error("Database not initialized");
     }
 
-    return new Promise((resolve, reject) => {
+    const rawResult = await new Promise<unknown>((resolve, reject) => {
       const transaction = this.db!.transaction(
         [CONSTANTS.DB_CONFIG.STORES.SETTINGS],
-        "readwrite",
+        "readonly",
       );
       const store = transaction.objectStore(
         CONSTANTS.DB_CONFIG.STORES.SETTINGS,
       );
       const request = store.get("main");
 
-      request.onsuccess = () => {
-        if (request.result) {
-          const raw = request.result as unknown;
-          const obj =
-            raw && typeof raw === "object"
-              ? (raw as Record<string, unknown>)
-              : {};
-          const settings = {
-            debugMode: Boolean(obj.debugMode),
-            isEnabled: Boolean(obj.isEnabled),
-            commandSettings:
-              (obj.commandSettings as CommandSettings) ||
-              createDefaultCommandSettings(),
-            clearExistingCommands:
-              obj.clearExistingCommands !== undefined
-                ? obj.clearExistingCommands === true
-                : DEFAULT_CLEAR_EXISTING_COMMANDS,
-            logToCommentFilterLogger:
-              obj.logToCommentFilterLogger !== undefined
-                ? Boolean(obj.logToCommentFilterLogger)
-                : true,
-            useJsonFormat:
-              obj.useJsonFormat !== undefined
-                ? Boolean(obj.useJsonFormat)
-                : true, // デフォルトで新形式を使用
-          };
-          if (obj.clearExistingCommands === undefined) {
-            const migrationRequest = store.put({
-              ...obj,
-              key: "main",
-              clearExistingCommands: DEFAULT_CLEAR_EXISTING_COMMANDS,
-            });
-            transaction.oncomplete = () => resolve(settings);
-            migrationRequest.onerror = () =>
-              reject(
-                new Error("Failed to migrate command replacement mode setting"),
-              );
-          } else {
-            resolve(settings);
-          }
-        } else {
-          // デフォルト設定を返す
-          resolve({
-            debugMode: false,
-            isEnabled: true,
-            commandSettings: createDefaultCommandSettings(),
-            clearExistingCommands: DEFAULT_CLEAR_EXISTING_COMMANDS,
-            logToCommentFilterLogger: true,
-            useJsonFormat: true, // デフォルトで新形式を使用
-          });
-        }
-      };
-
-      request.onerror = () => {
-        reject(new Error("Failed to retrieve settings"));
-      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(new Error("Failed to retrieve settings"));
     });
+
+    if (!rawResult) {
+      return {
+        debugMode: false,
+        isEnabled: true,
+        commandSettings: createDefaultCommandSettings(),
+        clearExistingCommands: DEFAULT_CLEAR_EXISTING_COMMANDS,
+        logToCommentFilterLogger: true,
+        useJsonFormat: true, // デフォルトで新形式を使用
+      };
+    }
+
+    const obj =
+      typeof rawResult === "object"
+        ? (rawResult as Record<string, unknown>)
+        : {};
+    const settings: Settings & { useJsonFormat?: boolean } = {
+      debugMode: Boolean(obj.debugMode),
+      isEnabled: Boolean(obj.isEnabled),
+      commandSettings:
+        (obj.commandSettings as CommandSettings) ||
+        createDefaultCommandSettings(),
+      clearExistingCommands:
+        obj.clearExistingCommands !== undefined
+          ? obj.clearExistingCommands === true
+          : DEFAULT_CLEAR_EXISTING_COMMANDS,
+      logToCommentFilterLogger:
+        obj.logToCommentFilterLogger !== undefined
+          ? Boolean(obj.logToCommentFilterLogger)
+          : true,
+      useJsonFormat:
+        obj.useJsonFormat !== undefined ? Boolean(obj.useJsonFormat) : true,
+    };
+
+    // マイグレーションが必要な場合のみ readwrite トランザクションを開く
+    if (obj.clearExistingCommands === undefined) {
+      await new Promise<void>((resolve, reject) => {
+        const writeTx = this.db!.transaction(
+          [CONSTANTS.DB_CONFIG.STORES.SETTINGS],
+          "readwrite",
+        );
+        const writeStore = writeTx.objectStore(
+          CONSTANTS.DB_CONFIG.STORES.SETTINGS,
+        );
+        const migrationRequest = writeStore.put({
+          ...obj,
+          key: "main",
+          clearExistingCommands: DEFAULT_CLEAR_EXISTING_COMMANDS,
+        });
+        writeTx.oncomplete = () => resolve();
+        migrationRequest.onerror = () =>
+          reject(
+            new Error("Failed to migrate command replacement mode setting"),
+          );
+      });
+    }
+
+    return settings;
   }
 
   /**

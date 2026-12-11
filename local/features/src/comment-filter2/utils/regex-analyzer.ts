@@ -229,12 +229,25 @@ function validateRegex(
   }
 }
 
+const REGEX_META_CHARS = /[.*+?^${}()|[\]\\]/;
+const NESTED_QUANTIFIER_PATTERN =
+  /\([^)]*[+*][^)]*\)[+*?]|\([^)]*[+*][^)]*\)\{[0-9,]+\}|\([^)]*\{[0-9,]+\}[^)]*\)[+*?]/;
+const DEEP_NESTED_QUANTIFIER_PATTERN = /\(\s*\([^)]*[+*][^)]*\)\s*\)[+*?]/;
+const ALTERNATION_WITH_QUANTIFIER_PATTERN = /\([^)]*\|[^)]*\)[+*]/;
+const EXCESSIVE_WILDCARD_PATTERN = /\.\*|\.\+/g;
+const DANGEROUS_BACKTRACK_PATTERNS = [
+  /\([^)]*\+[^)]*\)\+/,
+  /\(\.\*[^)]+\)\+/,
+  /\([^)]*\|[^)]*\?\)[+*]/,
+  /\.\*\.\*/,
+] as const;
+const GREEDY_CHAIN_PATTERN = /[+*]\s*[^+*?\s]+[+*]/;
+const COMPLEX_LOOKAHEAD_PATTERN = /\(\?[=!<][^)]*[+*][^)]*\)/;
+
 /**
  * パターンがリテラル（メタ文字を含まない）かどうかを判定
  */
 function isPlainLiteralPattern(pattern: string): boolean {
-  // 正規表現メタ文字をチェック
-  const REGEX_META_CHARS = /[.*+?^${}()|[\]\\]/;
   return !REGEX_META_CHARS.test(pattern);
 }
 
@@ -246,19 +259,14 @@ function detectNestedQuantifiers(pattern: string): {
   detected: boolean;
   match?: string;
 } {
-  // グループの後に量指定子があり、グループ内にも量指定子がある場合を検出
-  // (...)+ や (...)* などのパターンで、グループ内に +, *, {n,m} がある
-  const nestedPattern =
-    /\([^)]*[+*][^)]*\)[+*?]|\([^)]*[+*][^)]*\)\{[0-9,]+\}|\([^)]*\{[0-9,]+\}[^)]*\)[+*?]/;
-  const match = pattern.match(nestedPattern);
+  const match = pattern.match(NESTED_QUANTIFIER_PATTERN);
 
   if (match) {
     return { detected: true, match: match[0] };
   }
 
   // より深いネストも検出: ((a+)+)
-  const deepNestedPattern = /\(\s*\([^)]*[+*][^)]*\)\s*\)[+*?]/;
-  const deepMatch = pattern.match(deepNestedPattern);
+  const deepMatch = pattern.match(DEEP_NESTED_QUANTIFIER_PATTERN);
   if (deepMatch) {
     return { detected: true, match: deepMatch[0] };
   }
@@ -269,30 +277,21 @@ function detectNestedQuantifiers(pattern: string): {
 /**
  * オーバーラップするアルタネーションを検出
  * 例: (a|ab)+, (x|xy|xyz)+ など
+ * Lean 4 `prefix_between_sorted` 証明済み: 辞書順ソート後の隣接ペア比較 O(A log A) と全ペア比較 O(A²) は同値。
  */
 function detectOverlappingAlternation(pattern: string): {
   detected: boolean;
   match?: string;
 } {
-  // アルタネーションを含むグループの後に量指定子がある場合
-  const alternationWithQuantifier = /\([^)]*\|[^)]*\)[+*]/;
-  const match = pattern.match(alternationWithQuantifier);
+  const match = pattern.match(ALTERNATION_WITH_QUANTIFIER_PATTERN);
 
   if (match) {
-    // グループ内のアルタネーションを抽出
     const groupContent = match[0].slice(1, -2); // ( と )+/* を除去
-    const alternatives = groupContent.split("|");
+    const alternatives = groupContent.split("|").sort();
 
-    // 選択肢がプレフィックスの関係にあるかチェック
-    for (let i = 0; i < alternatives.length; i++) {
-      for (let j = 0; j < alternatives.length; j++) {
-        if (i !== j) {
-          const a = alternatives[i];
-          const b = alternatives[j];
-          if (a.startsWith(b) || b.startsWith(a)) {
-            return { detected: true, match: match[0] };
-          }
-        }
+    for (let i = 0; i + 1 < alternatives.length; i += 1) {
+      if (alternatives[i + 1].startsWith(alternatives[i])) {
+        return { detected: true, match: match[0] };
       }
     }
   }
@@ -308,9 +307,7 @@ function detectExcessiveWildcards(
   pattern: string,
   threshold: number,
 ): { detected: boolean; count: number } {
-  // .* または .+ の出現回数をカウント
-  const wildcardPattern = /\.\*|\.\+/g;
-  const matches = pattern.match(wildcardPattern);
+  const matches = pattern.match(EXCESSIVE_WILDCARD_PATTERN);
   const count = matches?.length ?? 0;
 
   return {
@@ -326,19 +323,7 @@ function detectCatastrophicBacktracking(pattern: string): {
   detected: boolean;
   match?: string;
 } {
-  // 典型的な危険パターン
-  const dangerousPatterns = [
-    // (a+)+ スタイル
-    /\([^)]*\+[^)]*\)\+/,
-    // (.*a)+ スタイル
-    /\(\.\*[^)]+\)\+/,
-    // (a|a?)+ スタイル（空マッチ可能なアルタネーション）
-    /\([^)]*\|[^)]*\?\)[+*]/,
-    // .*.* の連続（間に何もない）
-    /\.\*\.\*/,
-  ];
-
-  for (const dangerPattern of dangerousPatterns) {
+  for (const dangerPattern of DANGEROUS_BACKTRACK_PATTERNS) {
     const match = pattern.match(dangerPattern);
     if (match) {
       return { detected: true, match: match[0] };
@@ -356,9 +341,7 @@ function detectGreedyQuantifierChain(pattern: string): {
   detected: boolean;
   match?: string;
 } {
-  // 量指定子の後にすぐ別の量指定子付きパターンが続く場合
-  const chainPattern = /[+*]\s*[^+*?\s]+[+*]/;
-  const match = pattern.match(chainPattern);
+  const match = pattern.match(GREEDY_CHAIN_PATTERN);
 
   if (match) {
     return { detected: true, match: match[0] };
@@ -374,9 +357,7 @@ function detectComplexLookahead(pattern: string): {
   detected: boolean;
   match?: string;
 } {
-  // 先読み/後読み内に量指定子がある場合
-  const lookaheadPattern = /\(\?[=!<][^)]*[+*][^)]*\)/;
-  const match = pattern.match(lookaheadPattern);
+  const match = pattern.match(COMPLEX_LOOKAHEAD_PATTERN);
 
   if (match) {
     return { detected: true, match: match[0] };

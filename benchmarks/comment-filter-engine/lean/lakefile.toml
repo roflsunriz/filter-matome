@@ -1,6 +1,10 @@
 name = "comment_filter_engine"
 version = "0.1.0"
-defaultTargets = ["CommentFilter2"]
+defaultTargets = ["CommentFilter2", "bottleneck-audit"]
 
 [[lean_lib]]
 name = "CommentFilter2"
+
+[[lean_exe]]
+name = "bottleneck-audit"
+root = "Main"

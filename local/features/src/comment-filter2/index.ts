@@ -102,7 +102,18 @@ export class CommentFilter2 {
     void this.processCommentData();
 
     // コメントデータ更新時のイベントリスナー
-    window.addEventListener(CONSTANTS.EVENTS.DATA_UPDATED, () => {
+    // Lean 4 `pipeline_dedup_eq_spec`: Proxy で既にフィルタ済みの場合は二重実行をスキップして同期のみ行う
+    window.addEventListener(CONSTANTS.EVENTS.DATA_UPDATED, (event: Event) => {
+      const detail = (event as CustomEvent<{ alreadyFiltered?: boolean }>)
+        .detail;
+      const globalData = DataInterceptor.getGlobalData();
+      if (detail?.alreadyFiltered === true && globalData?.filteredData) {
+        window.logger?.debug(
+          "[CommentFilter2] Skipping redundant filter pass on already-filtered DATA_UPDATED event",
+        );
+        this.videoPlayerBridge.forceSync();
+        return;
+      }
       window.logger?.debug(
         "[CommentFilter2] Processing comment data due to DATA_UPDATED event",
       );

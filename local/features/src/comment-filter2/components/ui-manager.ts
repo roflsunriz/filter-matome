@@ -16,6 +16,7 @@ import {
   getComplexityLabel,
   getSeverityCssClass,
 } from "@/comment-filter2/utils/regex-analyzer";
+import { escapeHtml as escapeHtmlPure } from "@/comment-filter2/utils/sanitizer";
 import { getIconSVG, ICONS } from "@/common/material-icons";
 import { NgRuleJson, NicoruCond } from "@/types/filter-types";
 import type { RegexAnalysisResult } from "@/types/regex-analyzer-types";
@@ -24,6 +25,7 @@ import { UIManagerInteractions } from "./ui-manager-interactions";
 /** 正規表現分析・JSONルール編集を含む公開UI。 */
 export class UIManager extends UIManagerInteractions {
   private contextMenuRuleWriteQueue: Promise<void> = Promise.resolve();
+  private delegatedRulesListElement: Element | null = null;
 
   public addContextMenuNgWord(
     commentBody: string,
@@ -695,10 +697,24 @@ export class UIManager extends UIManagerInteractions {
       const cockpitCount = this.container.querySelector(
         `#${UI_ELEMENTS.COCKPIT_RULE_COUNT}`,
       );
+      // Lean 4 `ui_rules_single_pass_eq`: 3 回の rules.filter を 1 パス集計へ統合
+      let enabledCount = 0;
+      let hideCountValue = 0;
+      let replaceCountValue = 0;
+      for (let i = 0; i < rules.length; i += 1) {
+        const rule = rules[i];
+        if (rule.enabled !== false) {
+          enabledCount += 1;
+          if (rule.action.type === "hide") {
+            hideCountValue += 1;
+          } else if (rule.action.type === "replace") {
+            replaceCountValue += 1;
+          }
+        }
+      }
+
       if (cockpitCount) {
-        cockpitCount.textContent = String(
-          rules.filter((rule) => rule.enabled !== false).length,
-        );
+        cockpitCount.textContent = String(enabledCount);
       }
       const hideCount = this.container.querySelector(
         `#${UI_ELEMENTS.COCKPIT_HIDE_COUNT}`,
@@ -707,18 +723,10 @@ export class UIManager extends UIManagerInteractions {
         `#${UI_ELEMENTS.COCKPIT_REPLACE_COUNT}`,
       );
       if (hideCount) {
-        hideCount.textContent = String(
-          rules.filter(
-            (rule) => rule.enabled !== false && rule.action.type === "hide",
-          ).length,
-        );
+        hideCount.textContent = String(hideCountValue);
       }
       if (replaceCount) {
-        replaceCount.textContent = String(
-          rules.filter(
-            (rule) => rule.enabled !== false && rule.action.type === "replace",
-          ).length,
-        );
+        replaceCount.textContent = String(replaceCountValue);
       }
       const recentRules = this.container.querySelector(
         `#${UI_ELEMENTS.DASHBOARD_RECENT_RULES}`,
@@ -755,12 +763,29 @@ export class UIManager extends UIManagerInteractions {
         .join("");
       rulesList.innerHTML = rulesHtml;
 
-      // 削除ボタンのイベントリスナーを設定
-      rulesList.querySelectorAll(".cf2-rule-delete").forEach((btn, index) => {
-        btn.addEventListener("click", () => {
-          void this.deleteRule(index);
+      // Lean 4 `ui_refresh_opt_strictly_cheaper`:
+      // R 個の個別イベントリスナー登録をコンテナ 1 箇所のイベント委譲 O(1) へ置換
+      if (this.delegatedRulesListElement !== rulesList) {
+        this.delegatedRulesListElement = rulesList;
+        rulesList.addEventListener("click", (event: Event) => {
+          const target = event.target;
+          if (!(target instanceof Element)) {
+            return;
+          }
+          const deleteBtn = target.closest(".cf2-rule-delete");
+          if (!deleteBtn) {
+            return;
+          }
+          const indexAttr = deleteBtn.getAttribute("data-index");
+          if (indexAttr === null) {
+            return;
+          }
+          const parsedIndex = Number.parseInt(indexAttr, 10);
+          if (!Number.isNaN(parsedIndex)) {
+            void this.deleteRule(parsedIndex);
+          }
         });
-      });
+      }
     } catch (error) {
       window.logger?.error(
         "[CommentFilter2] Failed to refresh rules list:",
@@ -770,12 +795,10 @@ export class UIManager extends UIManagerInteractions {
   }
 
   /**
-   * HTMLエスケープ関数
+   * HTMLエスケープ関数（Lean 4 `escape_html_eliminates_dom`: DOM 生成ゼロ）
    */
   protected escapeHtml(text: string): string {
-    const div = document.createElement("div");
-    div.textContent = text;
-    return div.innerHTML;
+    return escapeHtmlPure(text);
   }
 
   /**
@@ -883,6 +906,9 @@ export class UIManager extends UIManagerInteractions {
    * リソースを解放
    */
   public destroy(): void {
+    this.delegatedRulesListElement = null;
+    this.filter.disposeWorkers();
+    this.jsonFilter.disposeWorkers();
     this.removeUI();
     this.storage.close();
   }

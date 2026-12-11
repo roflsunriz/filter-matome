@@ -269,13 +269,23 @@ export function sanitizeCommentCommands(commands: string[]): string[] {
   return result;
 }
 
+const HTML_ESCAPE_REGEX = /[&<>"']/g;
+const HTML_ESCAPE_MAP: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+};
+
 /**
- * HTMLエスケープ
+ * HTMLエスケープ（Lean 4 `escape_html_eliminates_dom`: DOM要素生成ゼロの純粋文字列置換）
  */
 export function escapeHtml(text: string): string {
-  const div = document.createElement("div");
-  div.textContent = text;
-  return div.innerHTML;
+  if (!text) {
+    return "";
+  }
+  return text.replace(HTML_ESCAPE_REGEX, (ch) => HTML_ESCAPE_MAP[ch] ?? ch);
 }
 
 /**

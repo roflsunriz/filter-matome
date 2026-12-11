@@ -83,10 +83,17 @@ export class VideoPlayerBridge implements IVideoPlayerBridge {
     // MutationObserverでDOM変化を監視（パフォーマンス最適化）
     if (typeof MutationObserver !== "undefined") {
       this.mutationObserver = new MutationObserver((mutations) => {
-        // video-elementの追加/削除のみをチェック
+        // Lean 4 `observer_state_pruning_eq_spec`:
+        // 未検出時は addedNodes のみ、検出済み時は removedNodes のみ検査し、最初に一致した時点で即 break
         let shouldCheck = false;
-        mutations.forEach((mutation) => {
-          mutation.addedNodes.forEach((node) => {
+        const lookForRemoval = this.isVideoPlayerDetected;
+
+        outer: for (let i = 0; i < mutations.length; i += 1) {
+          const nodes = lookForRemoval
+            ? mutations[i].removedNodes
+            : mutations[i].addedNodes;
+          for (let j = 0; j < nodes.length; j += 1) {
+            const node = nodes[j];
             if (node.nodeType === Node.ELEMENT_NODE) {
               const element = node as Element;
               if (
@@ -94,21 +101,11 @@ export class VideoPlayerBridge implements IVideoPlayerBridge {
                 element.querySelector?.("#video-element")
               ) {
                 shouldCheck = true;
+                break outer;
               }
             }
-          });
-          mutation.removedNodes.forEach((node) => {
-            if (node.nodeType === Node.ELEMENT_NODE) {
-              const element = node as Element;
-              if (
-                element.id === "video-element" ||
-                element.querySelector?.("#video-element")
-              ) {
-                shouldCheck = true;
-              }
-            }
-          });
-        });
+          }
+        }
 
         if (shouldCheck) {
           this.checkVideoPlayerStatus();

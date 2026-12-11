@@ -11,10 +11,10 @@ import { NgRuleJson } from "@/types/filter-types";
 import { FilterLogger } from "@/comment-filter2/utils/filter-logger";
 import { buildFilteredCommentResponse } from "@/comment-filter2/filter/comment-response";
 import {
+  PreparedJsonRuleCache,
   PreparedJsonRuleSet,
   JsonRuleMatchEvent,
   filterJsonThread,
-  prepareJsonRules,
   chunkThreads,
 } from "@/comment-filter2/filter/json-comment-filter-engine";
 const JSON_COMMENT_WORKER_URL =
@@ -44,6 +44,8 @@ interface ProcessResponse {
 
 export class JsonCommentFilter {
   private regexCache: Map<string, RegExp> = new Map();
+  private preparedRuleCache = new PreparedJsonRuleCache();
+  private workerPool: Worker[] = [];
   private debugMode = false;
   private settings: Settings | null = null;
   private filterLogs: CF2FilterLogEntry[] = [];
@@ -220,22 +222,50 @@ export class JsonCommentFilter {
     return buildFilteredCommentResponse(data, updatedThreads);
   }
 
+  private acquireWorker(): Worker {
+    const pooled = this.workerPool.pop();
+    if (pooled) {
+      return pooled;
+    }
+    window?.logger?.info(
+      "[CommentFilter2] JSON worker URL:",
+      JSON_COMMENT_WORKER_URL,
+    );
+    return new Worker(JSON_COMMENT_WORKER_URL, { type: "module" });
+  }
+
+  private releaseWorker(worker: Worker): void {
+    worker.onmessage = null;
+    worker.onerror = null;
+    const maxPoolSize = this.resolveWorkerCount(8);
+    if (this.workerPool.length < maxPoolSize) {
+      this.workerPool.push(worker);
+    } else {
+      worker.terminate();
+    }
+  }
+
+  public disposeWorkers(): void {
+    for (const worker of this.workerPool) {
+      worker.terminate();
+    }
+    this.workerPool.length = 0;
+  }
+
   private runWorker(
     payload: ProcessRequestPayload,
   ): Promise<ProcessResponsePayload> {
     return new Promise((resolve, reject) => {
-      window?.logger.info(
-        "[CommentFilter2] JSON worker URL:",
-        JSON_COMMENT_WORKER_URL,
-      );
-      const worker = new Worker(JSON_COMMENT_WORKER_URL, { type: "module" });
+      const worker = this.acquireWorker();
 
       worker.onmessage = (event: MessageEvent<ProcessResponse>) => {
+        this.releaseWorker(worker);
         resolve(event.data.payload);
-        worker.terminate();
       };
 
       worker.onerror = (event: ErrorEvent | Event) => {
+        worker.onmessage = null;
+        worker.onerror = null;
         worker.terminate();
 
         let reason: Error;
@@ -305,8 +335,19 @@ export class JsonCommentFilter {
     events: JsonRuleMatchEvent[],
     currentSmid: string | null,
   ): void {
+    if (events.length === 0) {
+      return;
+    }
+    // Lean 4 `capture_logs_hoist_eq_spec`: ループ外で 1 回だけ動画タイトルを取得し O(M) DOM クエリを O(1) 化
+    const videoTitle = FilterLogger.getVideoTitle();
     for (const event of events) {
-      this.addFilterLog(event.comment, event.rule, event.hidden, currentSmid);
+      this.addFilterLog(
+        event.comment,
+        event.rule,
+        event.hidden,
+        currentSmid,
+        videoTitle,
+      );
     }
   }
 
@@ -314,7 +355,12 @@ export class JsonCommentFilter {
     rules: NgRuleJson[],
     currentSmid: string | null,
   ): PreparedJsonRuleSet {
-    return prepareJsonRules(rules, currentSmid, this.regexCache);
+    const { preparedRules, regexCache } = this.preparedRuleCache.getOrPrepare(
+      rules,
+      currentSmid,
+    );
+    this.regexCache = regexCache;
+    return preparedRules;
   }
 
   private addFilterLog(
@@ -322,9 +368,9 @@ export class JsonCommentFilter {
     rule: NgRuleJson,
     hidden: boolean,
     currentSmid: string | null,
+    videoTitle: string = FilterLogger.getVideoTitle(),
   ): void {
     try {
-      const videoTitle = FilterLogger.getVideoTitle();
       const ruleType = rule.pattern ? "regex" : "userId";
       const reasons = FilterLogger.generateFilterReasons(
         ruleType,

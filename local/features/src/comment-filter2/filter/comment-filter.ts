@@ -11,10 +11,10 @@ import {
 import { FilterLogger } from "@/comment-filter2/utils/filter-logger";
 import { buildFilteredCommentResponse } from "@/comment-filter2/filter/comment-response";
 import {
+  PreparedRuleCache,
   PreparedRuleSet,
   RuleMatchLogEvent,
   filterThread,
-  prepareRules as enginePrepareRules,
   addOrReplaceCommand as engineAddOrReplaceCommand,
   addOrReplaceCommands as engineAddOrReplaceCommands,
   getCommandsOfType as engineGetCommandsOfType,
@@ -51,6 +51,8 @@ interface ProcessResponse {
 
 export class CommentFilter {
   private regexCache: Map<string, RegExp> = new Map();
+  private preparedRuleCache = new PreparedRuleCache();
+  private workerPool: Worker[] = [];
   private debugMode = false;
   private settings: Settings | null = null;
   private filterLogs: CF2FilterLogEntry[] = [];
@@ -215,22 +217,50 @@ export class CommentFilter {
     return buildFilteredCommentResponse(data, updatedThreads);
   }
 
+  private acquireWorker(): Worker {
+    const pooled = this.workerPool.pop();
+    if (pooled) {
+      return pooled;
+    }
+    window?.logger?.info(
+      "[CommentFilter2] Comment worker URL:",
+      COMMENT_WORKER_URL,
+    );
+    return new Worker(COMMENT_WORKER_URL, { type: "module" });
+  }
+
+  private releaseWorker(worker: Worker): void {
+    worker.onmessage = null;
+    worker.onerror = null;
+    const maxPoolSize = this.resolveWorkerCount(8);
+    if (this.workerPool.length < maxPoolSize) {
+      this.workerPool.push(worker);
+    } else {
+      worker.terminate();
+    }
+  }
+
+  public disposeWorkers(): void {
+    for (const worker of this.workerPool) {
+      worker.terminate();
+    }
+    this.workerPool.length = 0;
+  }
+
   private runWorker(
     payload: ProcessRequestPayload,
   ): Promise<ProcessResponsePayload> {
     return new Promise((resolve, reject) => {
-      window?.logger.info(
-        "[CommentFilter2] Comment worker URL:",
-        COMMENT_WORKER_URL,
-      );
-      const worker = new Worker(COMMENT_WORKER_URL, { type: "module" });
+      const worker = this.acquireWorker();
 
       worker.onmessage = (event: MessageEvent<ProcessResponse>) => {
+        this.releaseWorker(worker);
         resolve(event.data.payload);
-        worker.terminate();
       };
 
       worker.onerror = (event: ErrorEvent | Event) => {
+        worker.onmessage = null;
+        worker.onerror = null;
         worker.terminate();
 
         let reason: Error;
@@ -300,6 +330,11 @@ export class CommentFilter {
     events: RuleMatchLogEvent[],
     currentSmid: string | null,
   ): void {
+    if (events.length === 0) {
+      return;
+    }
+    // Lean 4 `capture_logs_hoist_eq_spec`: ループ外で 1 回だけ動画タイトルを取得
+    const videoTitle = FilterLogger.getVideoTitle();
     for (const event of events) {
       this.addFilterLog(
         event.comment,
@@ -308,6 +343,7 @@ export class CommentFilter {
         true,
         event.hidden,
         currentSmid,
+        videoTitle,
       );
     }
   }
@@ -316,7 +352,12 @@ export class CommentFilter {
     rules: NGWordRule[],
     currentSmid: string | null,
   ): PreparedRuleSet {
-    return enginePrepareRules(rules, currentSmid, this.regexCache);
+    const { preparedRules, regexCache } = this.preparedRuleCache.getOrPrepare(
+      rules,
+      currentSmid,
+    );
+    this.regexCache = regexCache;
+    return preparedRules;
   }
 
   private addFilterLog(
@@ -326,9 +367,9 @@ export class CommentFilter {
     matched: boolean,
     hidden: boolean,
     currentSmid: string | null,
+    videoTitle: string = FilterLogger.getVideoTitle(),
   ): void {
     try {
-      const videoTitle = FilterLogger.getVideoTitle();
       const reasons = FilterLogger.generateFilterReasons(
         ruleType,
         matched,
@@ -401,6 +442,7 @@ export class CommentFilter {
 
   public clearRegexCache(): void {
     this.regexCache.clear();
+    this.preparedRuleCache.clear();
   }
 
   public setDebugMode(enabled: boolean): void {

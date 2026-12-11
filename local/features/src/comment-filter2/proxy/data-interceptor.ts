@@ -242,10 +242,14 @@ export class DataInterceptor {
       // フィルタリング済みデータもグローバルオブジェクトに保存
       global.filteredData = filteredData;
 
-      // コメントデータ更新イベントを発火
+      // コメントデータ更新イベントを発火（既にフィルタ済みであることを通知して二重実行を防ぐ）
       window.dispatchEvent(
         new CustomEvent(CONSTANTS.EVENTS.DATA_UPDATED, {
-          detail: { smid, threadsCount: processedData.data.threads.length },
+          detail: {
+            smid,
+            threadsCount: processedData.data.threads.length,
+            alreadyFiltered: true,
+          },
         }),
       );
 

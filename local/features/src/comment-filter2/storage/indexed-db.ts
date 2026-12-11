@@ -349,33 +349,48 @@ export class FilterStorage extends FilterStorageCore {
     try {
       window.logger?.info("[CommentFilter2] Starting database optimization...");
 
-      // 重複ルールの削除
+      // Lean 4 `idb_optimize_single_pass_eq` 証明済み:
+      // 無効ルール除去と重複ルール除去を 1 パスで同時実行し、保存トランザクションを最大 1 回に削減
       const jsonRules = await this.getJsonRules();
-      const uniqueRules = this.removeDuplicateRules(jsonRules);
+      const seen = new Set<string>();
+      const optimizedRules: NgRuleJson[] = [];
+      let duplicateCount = 0;
+      let invalidCount = 0;
 
-      if (uniqueRules.length < jsonRules.length) {
-        await this.saveJsonRules(uniqueRules);
-        optimizations.push(
-          `Removed ${jsonRules.length - uniqueRules.length} duplicate rules`,
-        );
+      for (const rule of jsonRules) {
+        if (!this.validateRuleStructure(rule)) {
+          invalidCount += 1;
+          continue;
+        }
+        const key = JSON.stringify({
+          pattern: rule.pattern,
+          userId: rule.userId,
+          action: rule.action,
+          smid: rule.smid ? [...rule.smid].sort() : undefined,
+        });
+        if (seen.has(key)) {
+          duplicateCount += 1;
+          continue;
+        }
+        seen.add(key);
+        optimizedRules.push(rule);
       }
 
-      // 無効なルールの削除
-      const validRules = uniqueRules.filter((rule) =>
-        this.validateRuleStructure(rule),
-      );
-      if (validRules.length < uniqueRules.length) {
-        await this.saveJsonRules(validRules);
-        optimizations.push(
-          `Removed ${uniqueRules.length - validRules.length} invalid rules`,
-        );
+      if (optimizedRules.length < jsonRules.length) {
+        await this.saveJsonRules(optimizedRules);
+        if (duplicateCount > 0) {
+          optimizations.push(`Removed ${duplicateCount} duplicate rules`);
+        }
+        if (invalidCount > 0) {
+          optimizations.push(`Removed ${invalidCount} invalid rules`);
+        }
       }
 
       // 最適化記録を保存
       await this.recordMigrationEvent("optimize", {
         rulesOptimized: optimizations.length > 0,
         originalCount: jsonRules.length,
-        optimizedCount: validRules.length,
+        optimizedCount: optimizedRules.length,
       });
 
       window.logger?.info(
@@ -650,7 +665,7 @@ export class FilterStorage extends FilterStorageCore {
         pattern: rule.pattern,
         userId: rule.userId,
         action: rule.action,
-        smid: rule.smid?.sort(),
+        smid: rule.smid ? [...rule.smid].sort() : undefined,
       });
 
       if (!seen.has(key)) {

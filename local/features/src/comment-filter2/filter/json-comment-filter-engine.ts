@@ -9,7 +9,7 @@ import {
   Settings,
   CommandSettings,
 } from "@/types/filter-types";
-import { NgRuleJson, NicoruCond, Action } from "@/types/filter-types";
+import { NgRuleJson, Action } from "@/types/filter-types";
 import {
   SubstringMatcher,
   isPlainLiteralPattern,
@@ -22,7 +22,13 @@ import {
 } from "@/comment-filter2/filter/required-token-extractor";
 import {
   computeThreadNicoruStats,
-  ThreadNicoruStats,
+  doesNicoruConditionMatch,
+  evaluateNicoruConditionNumeric,
+  evaluateNicoruPossibility,
+  normalizeNicoruCondition,
+  toNumericValue,
+  type NormalizedNicoruCond,
+  type ThreadNicoruStats,
 } from "@/comment-filter2/filter/thread-nicoru-stats";
 import {
   chunkThreads,
@@ -85,15 +91,7 @@ export interface FilterJsonThreadResult {
 
 type ForkType = "main" | "easy" | "owner";
 
-type NormalizedNicoruMode = "include" | "exclude";
-
-export interface NormalizedNicoruCond {
-  op: NicoruCond["op"];
-  mode: NormalizedNicoruMode;
-  value: number;
-  rangeEnd?: number;
-  isValid: boolean;
-}
+export type { NormalizedNicoruCond };
 
 export function prepareJsonRules(
   rules: NgRuleJson[],
@@ -279,7 +277,7 @@ function applyRulesToComment({
     return processedComment;
   }
 
-  const numericNicoruCount = toNumber(originalComment.nicoruCount) ?? 0;
+  const numericNicoruCount = toNumericValue(originalComment.nicoruCount) ?? 0;
 
   // 世代カウンタ方式で O(1) クリア可能な候補ビット配列を更新
   const epoch = (threadContext.markEpoch += 1);
@@ -536,53 +534,6 @@ function doesPreparedRuleTargetCommentFast(
   return matched;
 }
 
-function normalizeNicoruCondition(
-  cond?: NicoruCond,
-): NormalizedNicoruCond | undefined {
-  if (!cond) {
-    return undefined;
-  }
-
-  const modeValue = (cond.mode ?? "exclude").toString().trim().toLowerCase();
-  const mode: NormalizedNicoruMode =
-    modeValue === "include" ? "include" : "exclude";
-
-  if (cond.op === "range") {
-    if (!Array.isArray(cond.value) || cond.value.length !== 2) {
-      return undefined;
-    }
-
-    const start = toNumber(cond.value[0]);
-    const end = toNumber(cond.value[1]);
-    if (start === null || end === null) {
-      return undefined;
-    }
-
-    const normalizedStart = Math.min(start, end);
-    const normalizedEnd = Math.max(start, end);
-
-    return {
-      op: "range",
-      mode,
-      value: normalizedStart,
-      rangeEnd: normalizedEnd,
-      isValid: true,
-    };
-  }
-
-  const numericValue = toNumber(cond.value);
-  if (numericValue === null) {
-    return undefined;
-  }
-
-  return {
-    op: cond.op,
-    mode,
-    value: numericValue,
-    isValid: true,
-  };
-}
-
 function buildJsonThreadContext(
   comments: CF2Comment[],
   preparedRules: PreparedJsonRuleSet,
@@ -668,107 +619,6 @@ function checkSmidCondition(
   }
 
   return currentSmid ? smids.includes(currentSmid) : false;
-}
-
-function evaluateNicoruPossibility(
-  cond: NormalizedNicoruCond,
-  stats: ThreadNicoruStats,
-): { canBeMet: boolean; canBeUnmet: boolean } {
-  const total = stats.totalComments;
-
-  if (total === 0) {
-    return { canBeMet: false, canBeUnmet: false };
-  }
-
-  switch (cond.op) {
-    case "=": {
-      const metCount = stats.countsByValue.get(cond.value) ?? 0;
-      return {
-        canBeMet: metCount > 0,
-        canBeUnmet: metCount < total,
-      };
-    }
-    case ">": {
-      const canBeMet = stats.maxNicoru > cond.value;
-      const canBeUnmet = stats.minNicoru <= cond.value;
-      return { canBeMet, canBeUnmet };
-    }
-    case "<": {
-      const canBeMet = stats.minNicoru < cond.value;
-      const canBeUnmet = stats.maxNicoru >= cond.value;
-      return { canBeMet, canBeUnmet };
-    }
-    case ">=": {
-      const canBeMet = stats.maxNicoru >= cond.value;
-      const canBeUnmet = stats.minNicoru < cond.value;
-      return { canBeMet, canBeUnmet };
-    }
-    case "<=": {
-      const canBeMet = stats.minNicoru <= cond.value;
-      const canBeUnmet = stats.maxNicoru > cond.value;
-      return { canBeMet, canBeUnmet };
-    }
-    case "range": {
-      const start = cond.value;
-      const end = cond.rangeEnd ?? cond.value;
-      let metCount = 0;
-
-      for (const value of stats.sortedValues) {
-        if (value < start) {
-          continue;
-        }
-        if (value > end) {
-          break;
-        }
-        metCount += stats.countsByValue.get(value) ?? 0;
-      }
-
-      return {
-        canBeMet: metCount > 0,
-        canBeUnmet: metCount < total,
-      };
-    }
-    default:
-      return { canBeMet: true, canBeUnmet: true };
-  }
-}
-
-function evaluateNicoruConditionNumeric(
-  cond: NormalizedNicoruCond,
-  numericValue: number,
-): boolean {
-  if (!cond.isValid) {
-    return true;
-  }
-
-  const matches = doesNicoruConditionMatch(cond, numericValue);
-  return cond.mode === "include" ? matches : !matches;
-}
-
-function doesNicoruConditionMatch(
-  cond: NormalizedNicoruCond,
-  numericValue: number,
-): boolean {
-  switch (cond.op) {
-    case "=":
-      return numericValue === cond.value;
-    case ">":
-      return numericValue > cond.value;
-    case "<":
-      return numericValue < cond.value;
-    case ">=":
-      return numericValue >= cond.value;
-    case "<=":
-      return numericValue <= cond.value;
-    case "range":
-      return (
-        cond.rangeEnd !== undefined &&
-        numericValue >= cond.value &&
-        numericValue <= cond.rangeEnd
-      );
-    default:
-      return true;
-  }
 }
 
 function executeAction(
@@ -912,17 +762,6 @@ function getRegex(
   return regex;
 }
 
-function toNumber(value: unknown): number | null {
-  if (typeof value === "number") {
-    return value;
-  }
-  if (typeof value === "string" && value.trim() !== "") {
-    const parsed = Number(value);
-    return Number.isNaN(parsed) ? null : parsed;
-  }
-  return null;
-}
-
 export { chunkThreads };
 
 /**
@@ -930,6 +769,7 @@ export { chunkThreads };
  * prepareJsonRules 再計算を避けるためのキャッシュ。
  */
 export class PreparedJsonRuleCache {
+  private cachedRulesRef: NgRuleJson[] | null = null;
   private cachedSignature: string | null = null;
   private cachedSmid: string | null = null;
   private cachedRegexCache: Map<string, RegExp> = new Map();
@@ -943,10 +783,10 @@ export class PreparedJsonRuleCache {
     regexCache: Map<string, RegExp>;
     cacheHit: boolean;
   } {
-    const signature = JSON.stringify(rules);
+    // Lean 4 `ref_cache_sound`: 同一配列参照かつ SMID 一致時は JSON.stringify を省略し O(1) ヒット
     if (
       this.cachedPreparedRules !== null &&
-      this.cachedSignature === signature &&
+      this.cachedRulesRef === rules &&
       this.cachedSmid === currentSmid
     ) {
       return {
@@ -956,8 +796,23 @@ export class PreparedJsonRuleCache {
       };
     }
 
+    const signature = JSON.stringify(rules);
+    if (
+      this.cachedPreparedRules !== null &&
+      this.cachedSignature === signature &&
+      this.cachedSmid === currentSmid
+    ) {
+      this.cachedRulesRef = rules;
+      return {
+        preparedRules: this.cachedPreparedRules,
+        regexCache: this.cachedRegexCache,
+        cacheHit: true,
+      };
+    }
+
     const regexCache = new Map<string, RegExp>();
     const preparedRules = prepareJsonRules(rules, currentSmid, regexCache);
+    this.cachedRulesRef = rules;
     this.cachedSignature = signature;
     this.cachedSmid = currentSmid;
     this.cachedRegexCache = regexCache;

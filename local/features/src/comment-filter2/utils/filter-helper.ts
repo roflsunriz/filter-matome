@@ -17,17 +17,49 @@ export function getGlobalData(): CommentFilter2GlobalData | null {
   );
 }
 
+import type { FilterStorage } from "@/comment-filter2/storage/indexed-db";
+import type { JsonCommentFilter } from "@/comment-filter2/filter/json-comment-filter";
+
+let sharedStoragePromise: Promise<FilterStorage> | null = null;
+let sharedJsonFilterPromise: Promise<JsonCommentFilter> | null = null;
+
+async function getSharedStorage(): Promise<FilterStorage> {
+  if (!sharedStoragePromise) {
+    sharedStoragePromise = (async () => {
+      const { FilterStorage: StorageCtor } =
+        await import("@/comment-filter2/storage/indexed-db");
+      const storage = new StorageCtor();
+      await storage.initialize();
+      return storage;
+    })().catch((error) => {
+      sharedStoragePromise = null;
+      throw error;
+    });
+  }
+  return sharedStoragePromise;
+}
+
+async function getSharedJsonFilter(): Promise<JsonCommentFilter> {
+  if (!sharedJsonFilterPromise) {
+    sharedJsonFilterPromise = (async () => {
+      const { JsonCommentFilter: FilterCtor } =
+        await import("@/comment-filter2/filter/json-comment-filter");
+      return new FilterCtor(false);
+    })().catch((error) => {
+      sharedJsonFilterPromise = null;
+      throw error;
+    });
+  }
+  return sharedJsonFilterPromise;
+}
+
 /**
- * 設定を取得（IndexedDBから）
+ * 設定を取得（IndexedDBから・共有接続を再利用）
  */
 export async function getFilterSettings(): Promise<Settings> {
   try {
-    const { FilterStorage } =
-      await import("@/comment-filter2/storage/indexed-db");
-    const storage = new FilterStorage();
-    await storage.initialize();
-    const settings = await storage.getSettings();
-    return settings;
+    const storage = await getSharedStorage();
+    return await storage.getSettings();
   } catch (error) {
     window.logger?.error("[CommentFilter2] Failed to load settings:", error);
     const defaultSettings = {
@@ -46,14 +78,11 @@ export async function getFilterSettings(): Promise<Settings> {
 }
 
 /**
- * ルールを取得（IndexedDBから）
+ * ルールを取得（IndexedDBから・共有接続を再利用）
  */
 export async function getFilterRules(): Promise<NGWordRule[]> {
   try {
-    const { FilterStorage } =
-      await import("@/comment-filter2/storage/indexed-db");
-    const storage = new FilterStorage();
-    await storage.initialize();
+    const storage = await getSharedStorage();
     return await storage.getRules();
   } catch (error) {
     window.logger?.error("[CommentFilter2] Failed to load rules:", error);
@@ -62,18 +91,14 @@ export async function getFilterRules(): Promise<NGWordRule[]> {
 }
 
 /**
- * データにフィルターを適用（data-interceptor用）
+ * データにフィルターを適用（data-interceptor用・共有ストレージ/フィルター再利用）
  */
 export async function applyFiltersToData(
   data: CF2CommentApiResponse,
   smid: string | null,
 ): Promise<CF2CommentApiResponse> {
   try {
-    // 設定とJSON形式ルールを取得（旧形式は無視）
-    const storage = new (
-      await import("@/comment-filter2/storage/indexed-db")
-    ).FilterStorage();
-    await storage.initialize();
+    const storage = await getSharedStorage();
 
     const [settings, jsonRules] = await Promise.all([
       storage.getSettings(),
@@ -85,10 +110,8 @@ export async function applyFiltersToData(
       return data;
     }
 
-    // JSON形式フィルター処理を実行
-    const { JsonCommentFilter } =
-      await import("@/comment-filter2/filter/json-comment-filter");
-    const jsonFilter = new JsonCommentFilter(settings.debugMode);
+    // JSON形式フィルター処理を実行（PreparedJsonRuleCache + Worker プールを再利用）
+    const jsonFilter = await getSharedJsonFilter();
     jsonFilter.updateSettings(settings);
 
     return (await jsonFilter.applyFilters(jsonRules, smid)) || data;

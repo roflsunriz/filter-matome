@@ -1,6 +1,6 @@
 import {
   filterThread,
-  prepareRules as enginePrepareRules,
+  PreparedRuleCache,
   RuleMatchLogEvent,
 } from "@/comment-filter2/filter/comment-filter-engine";
 import { CF2Thread, NGWordRule, Settings } from "@/types/filter-types";
@@ -27,6 +27,8 @@ interface ProcessResponse {
 const ctx: DedicatedWorkerGlobalScope =
   self as unknown as DedicatedWorkerGlobalScope;
 
+const preparedRuleCache = new PreparedRuleCache();
+
 ctx.onmessage = (event: MessageEvent<ProcessRequest>) => {
   const { data } = event;
 
@@ -34,9 +36,10 @@ ctx.onmessage = (event: MessageEvent<ProcessRequest>) => {
     const { threads, rules, currentSmid, settings, debugMode } = data.payload;
 
     const effectiveSettings: Settings | null = settings ?? null;
-
-    const regexCache = new Map<string, RegExp>();
-    const preparedRules = enginePrepareRules(rules, currentSmid, regexCache);
+    const { preparedRules, regexCache } = preparedRuleCache.getOrPrepare(
+      rules,
+      currentSmid,
+    );
 
     const processedThreads: CF2Thread[] = [];
     const allLogs: RuleMatchLogEvent[] = [];

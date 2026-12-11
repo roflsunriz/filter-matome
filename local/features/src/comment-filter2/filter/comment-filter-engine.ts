@@ -46,6 +46,13 @@ export interface PreparedRuleSet {
 export interface ThreadProcessingContext {
   nicoruStats: ThreadNicoruStats;
   nicoruIneligibleRuleIndexes: Set<number>;
+  eligibleRuleBitmap: Uint8Array;
+  activeUnindexedRules: PreparedRule[];
+  hasAnyEligibleRule: boolean;
+  candidateMarks: Uint32Array;
+  userRuleMarks: Uint32Array;
+  markEpoch: number;
+  hitIndexesScratch: number[];
 }
 
 export interface RuleMatchLogEvent {
@@ -112,6 +119,18 @@ export const COMMAND_CATEGORIES = {
     "184",
   ],
 } as const;
+
+const HEX_COLOR_REGEX = /^#[0-9A-Fa-f]{6}$/;
+
+const COMMAND_TYPE_BY_NAME: ReadonlyMap<string, string> = (() => {
+  const map = new Map<string, string>();
+  for (const [type, commands] of Object.entries(COMMAND_CATEGORIES)) {
+    for (const command of commands) {
+      map.set(command, type);
+    }
+  }
+  return map;
+})();
 
 export function prepareRules(
   rules: NGWordRule[],
@@ -217,21 +236,25 @@ export function filterThread({
     thread.comments,
     preparedRules,
   );
+  const commandPolicy = prepareLegacyForkCommandPolicy(thread.fork, settings);
 
-  const comments = thread.comments
-    .map((comment) =>
-      applyRulesToComment({
-        originalComment: comment,
-        preparedRules,
-        threadContext,
-        threadFork: thread.fork,
-        settings,
-        regexCache,
-        debugMode: Boolean(debugMode),
-        logCollector: logs,
-      }),
-    )
-    .filter((comment): comment is CF2Comment => comment !== null);
+  const comments: CF2Comment[] = [];
+  const sourceComments = thread.comments;
+  for (let i = 0; i < sourceComments.length; i += 1) {
+    const processed = applyRulesToComment({
+      originalComment: sourceComments[i],
+      preparedRules,
+      threadContext,
+      threadFork: thread.fork,
+      commandPolicy,
+      regexCache,
+      debugMode: Boolean(debugMode),
+      logCollector: logs,
+    });
+    if (processed !== null) {
+      comments.push(processed);
+    }
+  }
 
   return {
     comments,
@@ -282,30 +305,47 @@ export function enforceCommandSettings(
     return existingCommands;
   }
 
-  const mutableCommands = [...existingCommands];
+  // Lean 4 `enforce_batch_opt_singleton_eq_spec` に基づく O(K + F) 1パス適用
+  // 同一カテゴリ/同名コマンドが forcedCommands 内で重複する場合は後勝ちを保持
+  const forcedTypes = new Set<string>();
+  const forcedPlainLower = new Set<string>();
+  const dedupedForcedReversed: string[] = [];
 
-  for (const forcedCommand of forcedCommands) {
+  for (let i = forcedCommands.length - 1; i >= 0; i -= 1) {
+    const forcedCommand = forcedCommands[i];
     const commandType = getCommandType(forcedCommand);
-
-    if (commandType) {
-      for (let index = mutableCommands.length - 1; index >= 0; index -= 1) {
-        if (getCommandType(mutableCommands[index]) === commandType) {
-          mutableCommands.splice(index, 1);
-        }
+    if (commandType !== null) {
+      if (!forcedTypes.has(commandType)) {
+        forcedTypes.add(commandType);
+        dedupedForcedReversed.push(forcedCommand);
       }
     } else {
-      const loweredForced = forcedCommand.toLowerCase();
-      for (let index = mutableCommands.length - 1; index >= 0; index -= 1) {
-        if (mutableCommands[index].toLowerCase() === loweredForced) {
-          mutableCommands.splice(index, 1);
-        }
+      const lowered = forcedCommand.toLowerCase();
+      if (!forcedPlainLower.has(lowered)) {
+        forcedPlainLower.add(lowered);
+        dedupedForcedReversed.push(forcedCommand);
       }
     }
-
-    mutableCommands.push(forcedCommand);
   }
 
-  return sanitizeCommentCommands(mutableCommands);
+  const merged: string[] = [];
+  for (let i = 0; i < existingCommands.length; i += 1) {
+    const existing = existingCommands[i];
+    const existingType = getCommandType(existing);
+    if (existingType !== null) {
+      if (!forcedTypes.has(existingType)) {
+        merged.push(existing);
+      }
+    } else if (!forcedPlainLower.has(existing.toLowerCase())) {
+      merged.push(existing);
+    }
+  }
+
+  for (let i = dedupedForcedReversed.length - 1; i >= 0; i -= 1) {
+    merged.push(dedupedForcedReversed[i]);
+  }
+
+  return sanitizeCommentCommands(merged);
 }
 
 export function getCommandsOfType(
@@ -323,21 +363,7 @@ export function removeCommandsOfType(
 }
 
 export function isCommandOfType(command: string, commandType: string): boolean {
-  if (
-    commandType === COMMAND_TYPES.COLOR &&
-    /^#[0-9A-Fa-f]{6}$/.test(command)
-  ) {
-    return true;
-  }
-
-  const categoryCommands =
-    COMMAND_CATEGORIES[commandType as keyof typeof COMMAND_CATEGORIES];
-  if (!categoryCommands) {
-    return false;
-  }
-
-  const lowerCommand = command.toLowerCase();
-  return (categoryCommands as readonly string[]).includes(lowerCommand);
+  return getCommandType(command) === commandType;
 }
 
 export function normalizeCommands(
@@ -370,6 +396,11 @@ function buildThreadProcessingContext(
 ): ThreadProcessingContext {
   const nicoruStats = computeThreadNicoruStats(comments);
   const nicoruIneligibleRuleIndexes = new Set<number>();
+  const ruleCount = preparedRules.rules.length;
+  const eligibleRuleBitmap = new Uint8Array(ruleCount);
+  const activeUnindexedRules: PreparedRule[] = [];
+  const hasMatcher = preparedRules.substringMatcher !== null;
+  let hasAnyEligibleRule = false;
 
   for (const preparedRule of preparedRules.rules) {
     if (
@@ -377,12 +408,45 @@ function buildThreadProcessingContext(
       nicoruStats.maxNicoru < preparedRule.minRequiredNicoru
     ) {
       nicoruIneligibleRuleIndexes.add(preparedRule.index);
+      continue;
+    }
+
+    eligibleRuleBitmap[preparedRule.index] = 1;
+    hasAnyEligibleRule = true;
+
+    const isIndexed =
+      preparedRule.isUserIdRule ||
+      (hasMatcher && preparedRule.hasCandidatePrefilter);
+    if (!isIndexed) {
+      activeUnindexedRules.push(preparedRule);
     }
   }
 
   return {
     nicoruStats,
     nicoruIneligibleRuleIndexes,
+    eligibleRuleBitmap,
+    activeUnindexedRules,
+    hasAnyEligibleRule,
+    candidateMarks: new Uint32Array(ruleCount),
+    userRuleMarks: new Uint32Array(ruleCount),
+    markEpoch: 0,
+    hitIndexesScratch: [],
+  };
+}
+
+interface LegacyForkCommandPolicy {
+  forcedCommands: string[];
+  clearExistingCommands: boolean;
+}
+
+function prepareLegacyForkCommandPolicy(
+  threadFork: ForkType,
+  settings: Settings | null | undefined,
+): LegacyForkCommandPolicy {
+  return {
+    forcedCommands: getForcedCommandsForFork(threadFork, settings),
+    clearExistingCommands: settings?.clearExistingCommands === true,
   };
 }
 
@@ -391,7 +455,7 @@ interface ApplyRulesOptions {
   preparedRules: PreparedRuleSet;
   threadContext: ThreadProcessingContext;
   threadFork: ForkType;
-  settings: Settings | null | undefined;
+  commandPolicy: LegacyForkCommandPolicy;
   regexCache: Map<string, RegExp>;
   debugMode: boolean;
   logCollector: RuleMatchLogEvent[];
@@ -402,7 +466,7 @@ function applyRulesToComment({
   preparedRules,
   threadContext,
   threadFork,
-  settings,
+  commandPolicy,
   regexCache,
   debugMode,
   logCollector,
@@ -416,37 +480,113 @@ function applyRulesToComment({
   let ruleApplied = false;
   let hasEmptyNicoruRule = false;
 
-  const userRuleIndexes =
-    preparedRules.userIdRuleIndexes.get(originalComment.userId) ?? [];
-  const activeUserRuleIndexes = new Set<number>(userRuleIndexes);
+  if (threadContext.hasAnyEligibleRule) {
+    const matcher = preparedRules.substringMatcher;
+    const candidateMarks = threadContext.candidateMarks;
+    const userRuleMarks = threadContext.userRuleMarks;
+    const hitIndexes = threadContext.hitIndexesScratch;
+    const eligibleBitmap = threadContext.eligibleRuleBitmap;
+    const allRules = preparedRules.rules;
 
-  const matcher = preparedRules.substringMatcher;
-  const getBodyText = (): string => processedComment.body ?? "";
-  let lowercaseBody = preparedRules.needsLowercase
-    ? getBodyText().toLowerCase()
-    : undefined;
-  let candidateIndexes = matcher
-    ? new Set<number>(matcher.match(getBodyText(), lowercaseBody))
-    : new Set<number>();
+    const userRuleIndexes = preparedRules.userIdRuleIndexes.get(
+      originalComment.userId,
+    );
 
-  const refreshCandidates = (): void => {
-    lowercaseBody = preparedRules.needsLowercase
-      ? getBodyText().toLowerCase()
-      : undefined;
-    candidateIndexes = matcher
-      ? new Set<number>(matcher.match(getBodyText(), lowercaseBody))
-      : new Set<number>();
-  };
+    const collectCandidates = (): number => {
+      const epoch = (threadContext.markEpoch += 1);
+      hitIndexes.length = 0;
 
-  for (const preparedRule of preparedRules.rules) {
-    const rule = preparedRule.rule;
+      if (userRuleIndexes !== undefined) {
+        for (let i = 0; i < userRuleIndexes.length; i += 1) {
+          const ruleIdx = userRuleIndexes[i];
+          userRuleMarks[ruleIdx] = epoch;
+          if (
+            eligibleBitmap[ruleIdx] !== 0 &&
+            candidateMarks[ruleIdx] !== epoch
+          ) {
+            candidateMarks[ruleIdx] = epoch;
+            hitIndexes.push(ruleIdx);
+          }
+        }
+      }
 
-    if (threadContext.nicoruIneligibleRuleIndexes.has(preparedRule.index)) {
-      continue;
-    }
+      if (matcher !== null) {
+        const currentBody = processedComment.body ?? "";
+        const lowercaseBody = preparedRules.needsLowercase
+          ? currentBody.toLowerCase()
+          : undefined;
+        matcher.matchInto(currentBody, lowercaseBody, (ruleIdx) => {
+          if (
+            eligibleBitmap[ruleIdx] !== 0 &&
+            candidateMarks[ruleIdx] !== epoch
+          ) {
+            candidateMarks[ruleIdx] = epoch;
+            hitIndexes.push(ruleIdx);
+          }
+        });
+      }
 
-    if (preparedRule.isUserIdRule) {
-      if (!activeUserRuleIndexes.has(preparedRule.index)) {
+      if (hitIndexes.length > 1) {
+        hitIndexes.sort((a, b) => a - b);
+      }
+
+      return epoch;
+    };
+
+    let epoch = collectCandidates();
+    const unindexed = threadContext.activeUnindexedRules;
+    const uLen = unindexed.length;
+    let u = 0;
+    let h = 0;
+
+    // Lean 4 `legacy_engine_opt_eq_spec` 証明済み: 未索引ルール ∪ 候補ヒットを元 index 昇順で 2 ポインタマージ走査
+    while (u < uLen || h < hitIndexes.length) {
+      let preparedRule: PreparedRule;
+      if (
+        u < uLen &&
+        (h >= hitIndexes.length || unindexed[u].index < hitIndexes[h])
+      ) {
+        preparedRule = unindexed[u++];
+      } else {
+        preparedRule = allRules[hitIndexes[h++]];
+      }
+
+      const rule = preparedRule.rule;
+
+      if (preparedRule.isUserIdRule) {
+        if (userRuleMarks[preparedRule.index] !== epoch) {
+          continue;
+        }
+
+        if (!checkNicoruRule(rule, originalComment.nicoruCount)) {
+          continue;
+        }
+
+        if (!rule.userId || !checkUserIdRule(rule, originalComment.userId)) {
+          continue;
+        }
+
+        ruleApplied = true;
+        const isHidden = rule.nicoru === "EMPTY";
+        logCollector.push({
+          comment: originalComment,
+          rule,
+          ruleType: "userId",
+          hidden: isHidden,
+        });
+
+        if (rule.nicoru === "EMPTY") {
+          hasEmptyNicoruRule = true;
+          shouldHideComment = true;
+        }
+
+        continue;
+      }
+
+      if (
+        preparedRule.hasCandidatePrefilter &&
+        candidateMarks[preparedRule.index] !== epoch
+      ) {
         continue;
       }
 
@@ -454,75 +594,55 @@ function applyRulesToComment({
         continue;
       }
 
-      if (!rule.userId || !checkUserIdRule(rule, originalComment.userId)) {
+      if (!rule.regex) {
+        continue;
+      }
+
+      const result = applyRegexRule(
+        processedComment.body ?? "",
+        rule,
+        regexCache,
+        preparedRule.compiledRegex,
+      );
+
+      if (!result.matched) {
         continue;
       }
 
       ruleApplied = true;
-      const isHidden = rule.nicoru === "EMPTY";
       logCollector.push({
         comment: originalComment,
         rule,
-        ruleType: "userId",
-        hidden: isHidden,
+        ruleType: "regex",
+        hidden: result.shouldHide,
       });
 
-      if (rule.nicoru === "EMPTY") {
-        hasEmptyNicoruRule = true;
-        shouldHideComment = true;
-      }
-
-      continue;
-    }
-
-    if (
-      preparedRule.hasCandidatePrefilter &&
-      !candidateIndexes.has(preparedRule.index)
-    ) {
-      continue;
-    }
-
-    if (!checkNicoruRule(rule, originalComment.nicoruCount)) {
-      continue;
-    }
-
-    if (!rule.regex) {
-      continue;
-    }
-
-    const result = applyRegexRule(
-      getBodyText(),
-      rule,
-      regexCache,
-      preparedRule.compiledRegex,
-    );
-
-    if (!result.matched) {
-      continue;
-    }
-
-    ruleApplied = true;
-    logCollector.push({
-      comment: originalComment,
-      rule,
-      ruleType: "regex",
-      hidden: result.shouldHide,
-    });
-
-    if (result.shouldHide) {
-      if (rule.nicoru === "EMPTY") {
-        hasEmptyNicoruRule = true;
-        shouldHideComment = true;
-      }
-    } else {
-      processedComment.body = result.replacedText;
-      if (rule.nicoru === "EMPTY") {
-        hasEmptyNicoruRule = true;
-      }
-      if (matcher) {
-        refreshCandidates();
-      } else if (preparedRules.needsLowercase) {
-        lowercaseBody = getBodyText().toLowerCase();
+      if (result.shouldHide) {
+        if (rule.nicoru === "EMPTY") {
+          hasEmptyNicoruRule = true;
+          shouldHideComment = true;
+        }
+      } else {
+        processedComment.body = result.replacedText;
+        if (rule.nicoru === "EMPTY") {
+          hasEmptyNicoruRule = true;
+        }
+        if (matcher !== null) {
+          const currentIndex = preparedRule.index;
+          epoch = collectCandidates();
+          // 既に走査済みの index 以下をスキップし、currentIndex より大きい最初の候補へ h を再配置
+          let lo = 0;
+          let hi = hitIndexes.length;
+          while (lo < hi) {
+            const mid = (lo + hi) >>> 1;
+            if (hitIndexes[mid] <= currentIndex) {
+              lo = mid + 1;
+            } else {
+              hi = mid;
+            }
+          }
+          h = lo;
+        }
       }
     }
   }
@@ -536,17 +656,14 @@ function applyRulesToComment({
   }
 
   if (
-    [
-      CONSTANTS.FORK_TYPES.EASY,
-      CONSTANTS.FORK_TYPES.MAIN,
-      CONSTANTS.FORK_TYPES.OWNER,
-    ].includes(threadFork)
+    threadFork === CONSTANTS.FORK_TYPES.EASY ||
+    threadFork === CONSTANTS.FORK_TYPES.MAIN ||
+    threadFork === CONSTANTS.FORK_TYPES.OWNER
   ) {
     if (!ruleApplied || hasEmptyNicoruRule) {
       processedComment.commands = applyForkCommandSettings(
         processedComment.commands,
-        threadFork,
-        settings,
+        commandPolicy,
       );
     }
   }
@@ -663,33 +780,26 @@ function getRegex(
 }
 
 function getCommandType(command: string): string | null {
-  if (/^#[0-9A-Fa-f]{6}$/.test(command)) {
+  if (
+    command.length === 7 &&
+    command.charCodeAt(0) === 35 &&
+    HEX_COLOR_REGEX.test(command)
+  ) {
     return COMMAND_TYPES.COLOR;
   }
 
-  const lowerCommand = command.toLowerCase();
-
-  for (const [type, commands] of Object.entries(COMMAND_CATEGORIES)) {
-    if ((commands as readonly string[]).includes(lowerCommand)) {
-      return type;
-    }
-  }
-
-  return null;
+  return COMMAND_TYPE_BY_NAME.get(command.toLowerCase()) ?? null;
 }
+
 function applyForkCommandSettings(
   commands: string[],
-  threadFork: ForkType,
-  settings: Settings | null | undefined,
+  commandPolicy: LegacyForkCommandPolicy,
 ): string[] {
   const sanitizedCommands = sanitizeCommentCommands(commands);
-  const existingCommands = settings?.clearExistingCommands
+  const existingCommands = commandPolicy.clearExistingCommands
     ? []
     : sanitizedCommands;
-  return enforceCommandSettings(
-    existingCommands,
-    getForcedCommandsForFork(threadFork, settings),
-  );
+  return enforceCommandSettings(existingCommands, commandPolicy.forcedCommands);
 }
 
 function getForcedCommandsForFork(
@@ -734,4 +844,73 @@ export function chunkThreads(
     result.push(threads.slice(i, i + chunkSize));
   }
   return result;
+}
+
+/**
+ * Worker や繰り返し実行で rules / currentSmid が変わらない間の
+ * prepareRules 再計算を避けるためのキャッシュ。
+ */
+export class PreparedRuleCache {
+  private cachedRulesRef: NGWordRule[] | null = null;
+  private cachedSignature: string | null = null;
+  private cachedSmid: string | null = null;
+  private cachedRegexCache: Map<string, RegExp> = new Map();
+  private cachedPreparedRules: PreparedRuleSet | null = null;
+
+  public getOrPrepare(
+    rules: NGWordRule[],
+    currentSmid: string | null,
+  ): {
+    preparedRules: PreparedRuleSet;
+    regexCache: Map<string, RegExp>;
+    cacheHit: boolean;
+  } {
+    if (
+      this.cachedPreparedRules !== null &&
+      this.cachedRulesRef === rules &&
+      this.cachedSmid === currentSmid
+    ) {
+      return {
+        preparedRules: this.cachedPreparedRules,
+        regexCache: this.cachedRegexCache,
+        cacheHit: true,
+      };
+    }
+
+    const signature = JSON.stringify(rules);
+    if (
+      this.cachedPreparedRules !== null &&
+      this.cachedSignature === signature &&
+      this.cachedSmid === currentSmid
+    ) {
+      this.cachedRulesRef = rules;
+      return {
+        preparedRules: this.cachedPreparedRules,
+        regexCache: this.cachedRegexCache,
+        cacheHit: true,
+      };
+    }
+
+    const regexCache = new Map<string, RegExp>();
+    const preparedRules = prepareRules(rules, currentSmid, regexCache);
+    this.cachedRulesRef = rules;
+    this.cachedSignature = signature;
+    this.cachedSmid = currentSmid;
+    this.cachedRegexCache = regexCache;
+    this.cachedPreparedRules = preparedRules;
+
+    return {
+      preparedRules,
+      regexCache,
+      cacheHit: false,
+    };
+  }
+
+  public clear(): void {
+    this.cachedRulesRef = null;
+    this.cachedSignature = null;
+    this.cachedSmid = null;
+    this.cachedRegexCache.clear();
+    this.cachedPreparedRules = null;
+  }
 }
