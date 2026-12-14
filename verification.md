@@ -1,5 +1,11 @@
 # 検証手順
 
+## 2026-12-14: comment-filter2 最悪ケースベンチマーク & scriptc 評価・入出力一致検証
+
+- `benchmarks/comment-filter-engine/benchmark.ts` の従来 Workload A / B を削除して最悪ケース（5,000コメント×1,000ルール：未索引選択正規表現500・Aho-Corasick偽陽性200・多段replace連鎖20・免除50・ユーザーID200・長文Unicode・4bitコマンド排他）へ一本化し、`vercel-labs/scriptc`（0.5.2、`--optimization speed` + Zig 0.17.1）を含む全 8 ランタイム（TS Bun 1.4.0 / TS Node v26.15.0 / TS scriptc 0.5.2 / C11 Clang 23.1.7 / Rust 1.99.1 Native / Rust WASM / Java 21 / Python 3.14.10）で実行した。全 8 ランタイムで `kept = 4185`、`digest = 65da2a81a66692bd` が完全一致し、フィルタ中央値は `ts-bun` `117.7416 ms`（最速）、`rust-native` `126.1306 ms`、`ts-node` `130.7031 ms` に対し `ts-scriptc` は `5,633.5102 ms`（47.85x 遅い）だったため、本番 `comment-filter2` 全体の単一 `scriptc` 化は不採用とした。
+- `benchmarks/comment-filter-engine/verify-parity.ts`（`bun run verify:comment-filter-parity`）を追加し、エッジケース 5 種＋シード固定ランダム生成 50 種の計 55 ケースで `ts-bun (oracle)`・`ts-node`・`ts-scriptc` の出力件数および FNV-1a 64bit ダイジェストが 55/55 で完全一致することを確認した。
+- `local/features` で `bun run lint`、`bun run format:check`、`bun run type-check`、`bun audit`（107 packages / 0 vulnerabilities）がすべて合格した。一時導入した `.sandbox-tmp/scriptc-tool` および `.sandbox-tmp/comment-filter-engine` を削除し、作業ツリー外残骸をクリーンナップした。
+
 ## #264 公開前検証（2026-12-12）
 
 - 公式CDNの未変更原本を、Cookieなし・`--no-proxy-server`の専用headless Chromeからcaptureした。`PlayerSeekBar-BUwqAkN4.js`（2026-12-11T16:26:45.097Z、1,479,061 bytes、SHA-256 `00e260f00dc618cb7ab162e3b982eaa5dfae1e1264d7319727d5438094b58725`）には`FilterMatome` markerがないことを確認した。captureスクリプトにもmarker検出時は保存を中止してraw captureを取り直す保護を追加し、同じ匿名captureで成功した。

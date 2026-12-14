@@ -15,7 +15,7 @@ import type {
   NgRuleJson,
   Settings,
 } from "../../local/features/src/types/filter-types";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { cpus } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -69,6 +69,60 @@ const rustWasm = join(
   "comment_filter_engine.wasm",
 );
 const nodeBundle = join(buildDir, "node-runner.mjs");
+const scriptcExe = join(buildDir, "engine-scriptc.exe");
+
+function resolveScriptcBin(): string {
+  const sandboxBin = join(
+    repoRoot,
+    ".sandbox-tmp",
+    "scriptc-tool",
+    "node_modules",
+    "@scriptc",
+    "cli-win32-x64-msvc",
+    "dist",
+    "bin",
+    "scriptc.exe",
+  );
+  if (existsSync(sandboxBin)) {
+    return sandboxBin;
+  }
+  return "scriptc";
+}
+
+function getToolEnv(): Record<string, string | undefined> {
+  if (process.platform !== "win32") {
+    return process.env;
+  }
+  const localAppData = process.env.LOCALAPPDATA ?? "";
+  const wingetLinks = localAppData
+    ? join(localAppData, "Microsoft", "WinGet", "Links")
+    : "";
+  const wingetZigDirs: string[] = [];
+  if (localAppData) {
+    const pkgsDir = join(localAppData, "Microsoft", "WinGet", "Packages");
+    if (existsSync(pkgsDir)) {
+      for (const entry of readdirSync(pkgsDir)) {
+        if (entry.startsWith("zig.zig_")) {
+          const pkgPath = join(pkgsDir, entry);
+          for (const sub of readdirSync(pkgPath)) {
+            if (sub.startsWith("zig-")) {
+              wingetZigDirs.push(join(pkgPath, sub));
+            }
+          }
+        }
+      }
+    }
+  }
+  const extraPaths = [
+    ...wingetZigDirs,
+    wingetLinks,
+    "C:\\Program Files\\LLVM\\bin",
+  ].filter((p) => p.length > 0 && existsSync(p));
+  return {
+    ...process.env,
+    PATH: [...extraPaths, process.env.PATH ?? ""].join(";"),
+  };
+}
 
 mkdirSync(javaOutDir, { recursive: true });
 mkdirSync(rustTargetDir, { recursive: true });
@@ -77,6 +131,7 @@ function runCmd(cmd: string[], cwd = repoRoot): string {
   const res = Bun.spawnSync({
     cmd,
     cwd,
+    env: getToolEnv(),
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -109,100 +164,38 @@ function computeCommentsDigest(comments: readonly CF2Comment[]): string {
   return h.toString(16).padStart(16, "0");
 }
 
-function createWorkloadA(): WorkloadSpec {
-  const comments: CF2Comment[] = Array.from({ length: 2000 }, (_, i) => ({
-    id: String(i),
-    no: i,
-    vposMs: i * 10,
-    body: `通常コメント ${i} テスト本文です`,
-    commands: ["184", "medium", "white"],
-    userId: `comment-user-${i % 100}`,
-    isPremium: false,
-    score: 0,
-    postedAt: "2026-01-01T00:00:00.000Z",
-    nicoruCount: i % 10,
-    nicoruId: null,
-    source: "main",
-    isMyPost: false,
-  }));
-
-  const rules: NgRuleJson[] = [];
-  for (let i = 0; i < 20; i += 1) {
-    rules.push({
-      pattern: `保護語${i}.*末尾`,
-      flags: "gi",
-      action: { type: "unspecified" },
-      smid: ["ALL"],
-      nicoru_cond: { op: ">=", value: 100, mode: "exclude" },
-    });
-  }
-  for (let i = 0; i < 700; i += 1) {
-    rules.push({
-      pattern: `未出現語${i}.*末尾`,
-      flags: "gi",
-      action: { type: "hide" },
-      smid: ["ALL"],
-    });
-  }
-  for (let i = 0; i < 250; i += 1) {
-    rules.push({
-      pattern: `literal-never-${i}`,
-      flags: "gi",
-      action: { type: "hide" },
-      smid: ["ALL"],
-    });
-  }
-  for (let i = 0; i < 30; i += 1) {
-    rules.push({
-      userId: `blocked-user-${i}`,
-      action: { type: "hide" },
-      smid: ["ALL"],
-    });
-  }
-
-  return {
-    name: "workload-a-standard",
-    description: "標準ベンチ相当 (2,000コメント × 1,000ルール、全不一致中心)",
-    currentSmid: "sm9",
-    settings: {
-      debugMode: false,
-      isEnabled: true,
-      clearExistingCommands: false,
-      commandSettings: { owner: [], main: [], easy: [], normal: [] },
-    },
-    rules,
-    thread: {
-      id: "bench-a",
-      fork: "main",
-      commentCount: comments.length,
-      comments,
-    },
-  };
-}
-
-function createWorkloadB(): WorkloadSpec {
+function createWorstCaseWorkload(): WorkloadSpec {
   const comments: CF2Comment[] = Array.from({ length: 5000 }, (_, i) => {
-    let body = `通常コメント ${i} テスト本文です`;
-    let userId = `comment-user-${i % 200}`;
+    const baseText =
+      "これは最悪ケース検証用の長文コメント本文です。共通偽陽性トークンを含み、\"引用\" & '記号' <タグ> と 置換語0 置換語1 置換語2 置換語3 置換語4 を連続で含みます。Unicode絵文字😀🔥✨と全角英数ＡＢＣ123も混在します。";
+    let body = `${baseText} idx=${i}`;
+    let userId = `comment-user-${i % 300}`;
     let nicoruCount = i % 15;
-    if (i % 33 === 0) {
-      body = `保護語1 とても良いコメント ${i} 末尾`;
+    if (i % 29 === 0) {
+      body = `保護語${i % 5} ${baseText} 末尾`;
       nicoruCount = 50;
-    } else if (i % 7 === 0) {
-      body = `NG荒らし${i % 10} 迷惑テキスト ${i} 末尾`;
-    } else if (i % 11 === 0) {
-      body = `置換対象A "${i}" & 'テスト' 置換対象B`;
-    } else if (i % 19 === 0) {
-      body = `これは spamword 付きのコメント ${i}`;
+    } else if (i % 13 === 0) {
+      body = `${baseText} worstA${i % 50} middle ${i} 999`;
+    } else if (i % 17 === 0) {
+      body = `${baseText} literal-hit-${i % 10}`;
     } else if (i % 23 === 0) {
-      userId = `blocked-user-${i % 10}`;
+      userId = `blocked-user-${i % 50}`;
     }
     return {
       id: String(i),
       no: i,
       vposMs: i * 10,
       body,
-      commands: ["184", "small", "red", "ue", "full"],
+      commands: [
+        "184",
+        "small",
+        "big",
+        "ue",
+        "shita",
+        "red",
+        "blue",
+        "gothic",
+      ],
       userId,
       isPremium: false,
       score: 0,
@@ -215,8 +208,8 @@ function createWorkloadB(): WorkloadSpec {
   });
 
   const rules: NgRuleJson[] = [];
-  // 免除ルール 20件 (うち 1件が実際に発火)
-  for (let i = 0; i < 20; i += 1) {
+  // 1. 免除ルール 50件 (include 枝刈り不可パターン + exclude 発火)
+  for (let i = 0; i < 40; i += 1) {
     rules.push({
       pattern: `保護語${i}.*末尾`,
       flags: "gi",
@@ -225,56 +218,53 @@ function createWorkloadB(): WorkloadSpec {
       nicoru_cond: { op: ">=", value: 30, mode: "exclude" },
     });
   }
-  // 実際に発火する hide 正規表現 10件 + 発火しない正規表現 660件
   for (let i = 0; i < 10; i += 1) {
     rules.push({
-      pattern: `NG荒らし${i}.*末尾`,
+      pattern: `必須保護${i}.*末尾`,
       flags: "gi",
-      action: { type: "hide" },
+      action: { type: "unspecified" },
       smid: ["ALL"],
+      nicoru_cond: { op: ">=", value: 100, mode: "include" },
     });
   }
-  // 置換連鎖ルール (replace -> replace -> sanitize)
-  rules.push({
-    pattern: "置換対象A",
-    flags: "g",
-    action: { type: "replace", replacement: "[伏字1]" },
-    smid: ["ALL"],
-  });
-  rules.push({
-    pattern: "置換対象B",
-    flags: "g",
-    action: { type: "replace", replacement: "[伏字2]" },
-    smid: ["ALL"],
-  });
-  // 未索引正規表現 (必須トークン抽出不可の選択パターン) 10件
-  for (let i = 0; i < 10; i += 1) {
+  // 2. 多段 replace 連鎖ルール 20件 (高ヒット率 + サニタイズ負荷)
+  for (let i = 0; i < 20; i += 1) {
     rules.push({
-      pattern: i === 0 ? "(?:spamword|trollword)" : `(?:unidxA${i}|unidxB${i})`,
-      flags: "gi",
-      action: { type: "hide" },
+      pattern: `置換語${i % 5}`,
+      flags: "g",
+      action: { type: "replace", replacement: `[伏字${i}]` },
       smid: ["ALL"],
     });
   }
-  for (let i = 0; i < 668; i += 1) {
+  // 3. 必須トークン索引が効かない未索引正規表現 500件 (全コメントに対して評価)
+  for (let i = 0; i < 500; i += 1) {
     rules.push({
-      pattern: `未出現語${i}.*末尾`,
+      pattern: `(?:worstA${i}|worstB${i}).*[0-9]+`,
       flags: "gi",
       action: { type: "hide" },
       smid: ["ALL"],
     });
   }
-  // リテラル 250件
-  for (let i = 0; i < 250; i += 1) {
+  // 4. Aho-Corasick 偽陽性集中ルール 200件 (共通偽陽性で必ず候補に入るが後段で落ちる)
+  for (let i = 0; i < 200; i += 1) {
     rules.push({
-      pattern: `literal-never-${i}`,
+      pattern: `共通偽陽性.*存在しない接尾辞${i}`,
       flags: "gi",
       action: { type: "hide" },
       smid: ["ALL"],
     });
   }
-  // ユーザーID 30件
+  // 5. リテラル 30件
   for (let i = 0; i < 30; i += 1) {
+    rules.push({
+      pattern: `literal-hit-${i}`,
+      flags: "gi",
+      action: { type: "hide" },
+      smid: ["ALL"],
+    });
+  }
+  // 6. ユーザーID 200件
+  for (let i = 0; i < 200; i += 1) {
     rules.push({
       userId: `blocked-user-${i}`,
       action: { type: "hide" },
@@ -283,9 +273,9 @@ function createWorkloadB(): WorkloadSpec {
   }
 
   return {
-    name: "workload-b-mixed",
+    name: "workload-worst-case",
     description:
-      "現実的混合フル機能 (5,000コメント × 1,000ルール、免除・hide・replace連鎖・未索引正規表現・コマンド強制・本文サニタイズ発火)",
+      "最悪ケース (5,000コメント × 1,000ルール: 未索引正規表現500 + Aho-Corasick偽陽性200 + 多段replace連鎖20 + 免除50 + ユーザーID200 + 長文Unicode + 4bitコマンド排他)",
     currentSmid: "sm9",
     settings: {
       debugMode: false,
@@ -293,14 +283,14 @@ function createWorkloadB(): WorkloadSpec {
       clearExistingCommands: false,
       commandSettings: {
         owner: [],
-        main: ["big", "blue"],
+        main: ["big", "blue", "mincho"],
         easy: [],
         normal: [],
       },
     },
     rules,
     thread: {
-      id: "bench-b",
+      id: "bench-worst",
       fork: "main",
       commentCount: comments.length,
       comments,
@@ -509,7 +499,7 @@ async function benchRustWasm(
 }
 
 // ===== ビルドフェーズ =====
-console.error("Building C11, Rust (Native + WASM), Java 21, Node.js bundle...");
+console.error("Building C11, Rust (Native + WASM), Java 21, Node.js bundle, scriptc...");
 runCmd([
   "C:\\Program Files\\LLVM\\bin\\clang.exe",
   "-O3",
@@ -556,14 +546,25 @@ runCmd([
   "--outfile",
   nodeBundle,
 ]);
+const scriptcBin = resolveScriptcBin();
+runCmd([
+  scriptcBin,
+  "build",
+  nodeBundle,
+  "-o",
+  scriptcExe,
+  "--optimization",
+  "speed",
+]);
 
 const wasmBytes = await Bun.file(rustWasm).arrayBuffer();
-const workloads = [createWorkloadA(), createWorkloadB()];
+const workloads = [createWorstCaseWorkload()];
 const report: Record<string, unknown> = {
   environment: {
     cpu: cpus()[0]?.model ?? "unknown",
     bun: Bun.version,
     node: runCmd(["node", "-v"]),
+    scriptc: runCmd([scriptcBin, "--version"]),
     clang: "23.1.7 (-O3 -march=native)",
     rust: runCmd(["rustc", "--version"]),
     java: runCmd(["java", "-version"]) || "JDK 21",
@@ -585,7 +586,25 @@ for (const spec of workloads) {
   results.push(benchTsBun(spec));
   results.push(
     JSON.parse(
-      runCmd(["node", nodeBundle, jsonPath, String(WARMUP), String(ROUNDS)]),
+      runCmd([
+        "node",
+        nodeBundle,
+        jsonPath,
+        String(WARMUP),
+        String(ROUNDS),
+        "ts-node",
+      ]),
+    ) as BenchResult,
+  );
+  results.push(
+    JSON.parse(
+      runCmd([
+        scriptcExe,
+        jsonPath,
+        String(WARMUP),
+        String(ROUNDS),
+        "ts-scriptc",
+      ]),
     ) as BenchResult,
   );
   results.push(

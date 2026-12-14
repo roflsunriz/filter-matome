@@ -36,9 +36,16 @@ function computeDigest(comments: readonly CF2Comment[]): string {
   return h.toString(16).padStart(16, "0");
 }
 
-const [, , jsonPath, warmupArg, roundsArg] = process.argv;
+// scriptc 0.5.2 Windows リンカの scr_sym_* 欠落回避用参照（stdout を汚さない）
+const _keepSymDesc = Symbol("scriptc").description;
+if (_keepSymDesc === "__never__") {
+  console.error(_keepSymDesc);
+}
+
+const [, , jsonPath, warmupArg, roundsArg, langArg] = process.argv;
 const warmup = Number(warmupArg ?? 10);
 const rounds = Number(roundsArg ?? 30);
+const langName = langArg || "ts-node";
 
 const spec = JSON.parse(readFileSync(jsonPath, "utf8")) as {
   currentSmid: string;
@@ -71,7 +78,7 @@ for (let r = 0; r < warmup + rounds; r += 1) {
 durations.sort((a, b) => a - b);
 console.log(
   JSON.stringify({
-    lang: "ts-node",
+    lang: langName,
     prepareMs: Number(prepareMs.toFixed(4)),
     medianMs: Number(durations[Math.floor(durations.length / 2)].toFixed(4)),
     averageMs: Number(

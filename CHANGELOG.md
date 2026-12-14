@@ -6,6 +6,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 【comment-filter2】ベンチマーク（`benchmarks/comment-filter-engine/benchmark.ts`）を従来の通常・混合ケースから最悪ケース（5,000コメント×1,000ルール：未索引選択正規表現500・Aho-Corasick偽陽性200・多段replace連鎖20・免除50・ユーザーID200・長文Unicode・4bitコマンド排他）へ一本化し、`vercel-labs/scriptc`（0.5.2）を追加した全8ランタイムで実測した。最悪ケースではTS (Bun 1.4.0) が `117.74 ms` で最速、`scriptc` は `5,633.51 ms`（約47.9倍遅い）だったため、本番の単一 `scriptc` 化は不採用とした。
+
+### Added
+
+- 【comment-filter2】正本TS（`ts-bun`）と `ts-node`・`ts-scriptc` の出力件数およびFNV-1a 64bitダイジェスト完全一致をエッジケース5種＋ランダム生成50種の計55ケースで検証する `benchmarks/comment-filter-engine/verify-parity.ts` と `verify:comment-filter-parity` スクリプトを追加した。
+
 ## [#264] - 2026-12-12
 
 ### Fixed
