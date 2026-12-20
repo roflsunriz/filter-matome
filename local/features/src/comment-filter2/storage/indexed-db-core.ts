@@ -396,8 +396,7 @@ export abstract class FilterStorageCore {
         const rules = request.result.map(
           (item: NgRuleJson & { id?: number }) => {
             // idフィールドを除去してクリーンなルールオブジェクトを返す
-            // eslint-disable-next-line @typescript-eslint/no-unused-vars
-            const { id, ...rule } = item;
+            const { id: _id, ...rule } = item;
             return rule;
           },
         );

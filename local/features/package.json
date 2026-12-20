@@ -3,14 +3,14 @@
   "private": true,
   "type": "module",
   "workspaces": [],
-  "packageManager": "bun@1.4.0",
+  "packageManager": "bun@1.5.0",
   "scripts": {
     "build": "bun scripts/build.ts",
     "docs:capture": "bun run build && bun scripts/capture-docs-screenshots.ts",
     "type-check": "tsc --noEmit && tsc --noEmit -p scripts/tsconfig.json && tsc --noEmit -p scripts/sandbox/tsconfig.json",
-    "lint": "eslint src/**/*.ts scripts/capture-docs-screenshots.ts scripts/sandbox/*.ts",
-    "format": "prettier --write \"{src,tests,scripts}/**/*.ts\" \"*.ts\" package.json",
-    "format:check": "prettier --check \"{src,tests,scripts}/**/*.ts\" \"*.ts\" package.json",
+    "lint": "bun lint --no-script src scripts/capture-docs-screenshots.ts scripts/sandbox",
+    "format": "bun fmt \"src/**/*.ts\" \"tests/**/*.ts\" \"scripts/**/*.ts\" \"*.ts\" package.json",
+    "format:check": "bun fmt --check \"src/**/*.ts\" \"tests/**/*.ts\" \"scripts/**/*.ts\" \"*.ts\" package.json",
     "benchmark:comment-filter": "bun tests/comment-filter2-performance.bench.ts",
     "benchmark:comment-filter-prototypes": "bun ../../benchmarks/comment-filter-core/benchmark.ts",
     "benchmark:comment-filter-engine": "bun ../../benchmarks/comment-filter-engine/benchmark.ts",
@@ -45,13 +45,9 @@
     "verify": "bun run format:check && bun run lint && bun run type-check && bun run test && bun run build"
   },
   "devDependencies": {
-    "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.66.0",
     "@types/node": "^26.6.12",
-    "eslint": "10.16.0",
-    "prettier": "^3.10.2",
-    "typescript": "6.0.3",
-    "typescript-eslint": "8.75.0"
+    "typescript": "^7.1.0"
   },
   "version": "264",
   "description": "Enhancing scripts for Niconico",

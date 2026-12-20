@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { format } from "prettier";
+import { format } from "../native-format";
 
 interface LatestCapture {
   captureDirectory: string;

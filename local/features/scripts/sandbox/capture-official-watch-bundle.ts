@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { format } from "prettier";
+import { format } from "../native-format";
 
 import {
   type CdpEvent,

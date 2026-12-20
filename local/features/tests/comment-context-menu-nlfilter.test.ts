@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { format } from "prettier";
+import { format } from "../scripts/native-format";
 import {
   applyCommentMenuNlFilter,
   assertCommentMenuNlFilterContract,

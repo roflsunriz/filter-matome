@@ -172,7 +172,7 @@ winget install Google.Chrome
 - **言語**: TypeScript
 - **ビルドツール・ランタイム**: Bun（要求バージョンは `local/features/package.json` を参照）
 - **補助ツール**: Java 25、Maven（matome-toolboxの開発・テスト時のみ）
-- **静的解析**: ESLint、typescript-eslint
+- **静的解析**: Bun 1.5のネイティブlint
 - **テスト**: Bun test、Playwright
 - **ストレージ**: IndexedDB
 - **UI**: Material Design Icons

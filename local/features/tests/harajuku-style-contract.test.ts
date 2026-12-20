@@ -15,7 +15,10 @@ import {
 const projectRoot = resolve(import.meta.dirname, "..");
 
 test("Harajuku CSSは公式パネルのインライン位置だけを優先して生成される", async () => {
-  const stylesheet = await composeHarajukuStylesheet(projectRoot);
+  const stylesheet = (await composeHarajukuStylesheet(projectRoot)).replace(
+    /\r\n/gu,
+    "\n",
+  );
   expect(stylesheet).toContain(
     `@scope (:root[${HARAJUKU_ACTIVE_ATTRIBUTE}="${HARAJUKU_ACTIVE_VALUE}"]) to ([${HARAJUKU_STYLE_EXEMPT_ATTRIBUTE}="${HARAJUKU_STYLE_EXEMPT_VALUE}"])`,
   );

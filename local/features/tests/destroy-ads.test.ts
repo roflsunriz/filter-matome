@@ -21,7 +21,7 @@ const repositoryRoot = resolve(import.meta.dirname, "..", "..", "..");
 const extensionSource = readFileSync(
   resolve(repositoryRoot, "extensions", "DestroyAds.java"),
   "utf8",
-);
+).replace(/\r\n/gu, "\n");
 
 describe("destroy-ads request policy", () => {
   test.each([

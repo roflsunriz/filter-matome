@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { basename, resolve } from "node:path";
-import { format } from "prettier";
+import { format } from "../native-format";
 
 export const PLAYBACK_CONTROL_ANCHOR =
   "this\\.setCurrentTime=([A-Za-z_$][\\w$]*)=>this\\.media\\.setCurrentTime\\(\\1\\)([,;])this\\.getCurrentTime=\\(([A-Za-z_$][\\w$]*)=!0\\)=>this\\.media\\.getCurrentTime\\(\\3\\)";

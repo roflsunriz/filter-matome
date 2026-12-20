@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-import { format } from "prettier";
+import { format } from "../native-format";
 
 import {
   getBrowserVersionEndpoint,

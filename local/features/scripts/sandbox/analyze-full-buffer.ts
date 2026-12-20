@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, resolve } from "node:path";
-import { format } from "prettier";
-import ts from "typescript";
+import { format } from "../native-format";
+import type { Node } from "typescript/ast";
+import { isClassExpression } from "typescript/ast/is";
+import { API } from "typescript/sync";
 
 export const BUFFER_ANCHOR =
   "this\\.hlsjs\\.attachMedia\\(this\\.video\\)([,;])this\\.hlsjs\\.on\\(([A-Za-z_$][\\w$]*)\\.Events\\.MANIFEST_PARSED,";
@@ -33,6 +35,31 @@ export function applyBufferContract(
   if (count !== 1)
     throw new Error(`全編先読みAPIのMatchは1回必要です: ${count}`);
   return source.replace(pattern, contract.replace);
+}
+
+function findHlsSession(path: string, source: string): string {
+  const api = new API();
+  const retained = api.createSourceFile(path, source);
+  try {
+    const tree = retained.sourceFile;
+    let session = "";
+    const visit = (node: Node): void => {
+      if (isClassExpression(node)) {
+        const body = node.getText(tree);
+        if (
+          body.includes("this.hlsjs.attachMedia(this.video)") &&
+          (!session || body.length < session.length)
+        )
+          session = body;
+      }
+      node.forEachChild(visit);
+    };
+    visit(tree);
+    return session;
+  } finally {
+    retained.dispose();
+    api.close();
+  }
 }
 
 async function main(): Promise<void> {
@@ -79,26 +106,7 @@ async function main(): Promise<void> {
     if (!targetAsset) throw new Error(`${path}: 対象外資産へ一致しました`);
     if (matches.length !== 1)
       throw new Error(`${path}: ${matches.length} matches`);
-    const tree = ts.createSourceFile(
-      path,
-      source,
-      ts.ScriptTarget.Latest,
-      true,
-      ts.ScriptKind.JS,
-    );
-    let session = "";
-    const visit = (node: ts.Node): void => {
-      if (ts.isClassExpression(node)) {
-        const body = node.getText(tree);
-        if (
-          body.includes("this.hlsjs.attachMedia(this.video)") &&
-          (!session || body.length < session.length)
-        )
-          session = body;
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(tree);
+    const session = findHlsSession(path, source);
     if (!session) throw new Error(`${path}: HLS session classがありません`);
     // 過去のcaptureには別機能のnlFilter適用済み資産もある。HLS sessionが無改変なら
     // 世代比較に利用できるが、保管ハッシュをCDN原本ハッシュとして扱わない。

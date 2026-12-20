@@ -97,7 +97,7 @@ describe("OfficialPlayerBridge", () => {
     };
     const bridge = new OfficialPlayerBridge(host);
 
-    expect(bridge.reloadComments()).rejects.toThrow("temporary failure");
+    await expect(bridge.reloadComments()).rejects.toThrow("temporary failure");
     await expect(bridge.reloadComments()).resolves.toBe(true);
     expect(reloadCount).toBe(2);
   });

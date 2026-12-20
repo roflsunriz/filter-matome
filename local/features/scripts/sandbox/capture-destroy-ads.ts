@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { format } from "prettier";
+import { format } from "../native-format";
 
 import { shouldBlockAdRequest } from "../../src/destroy-ads/ad-request-policy";
 import { OFFICIAL_PAGE_TARGETS } from "../../src/destroy-ads/official-page-catalog";
