@@ -59,7 +59,7 @@
     "@eslint-community/regexpp": "4.12.4",
     "@material-design-icons/svg": "^0.14.15",
     "comment-overlay": "4.1.6",
-    "dompurify": "^3.5.1",
+    "dompurify": "^3.5.2",
     "fflate": "^0.8.4",
     "hls.js": "^1.7.5",
     "image-validator": "^1.2.1"
